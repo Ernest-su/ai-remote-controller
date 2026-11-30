@@ -18,6 +18,47 @@ class RuntimePrivilegeTest {
             }
         }
     }
+    @Test fun existingRootDeploymentIgnoresShellDefaultWithoutProbingSu2000() = runBlocking {
+        val privilege = RuntimePrivilege.detectForDeployment(directory, newInstallPrefersRoot = false) { command ->
+            when {
+                command == "id -u" -> "0"
+                command.contains("stat -c %u") -> "root"
+                else -> error("Unexpected probe: $command")
+            }
+        }
+        assertTrue(privilege.useRoot)
+        assertEquals(RuntimePrivilege.Mode.ROOT_ADBD, privilege.manager)
+    }
+
+    @Test fun existingShellDeploymentIgnoresRootDefaultAndNewInstallUsesIt() = runBlocking {
+        for ((deployed, expectedRoot) in listOf("shell" to false, "" to true)) {
+            val privilege = RuntimePrivilege.detectForDeployment(directory, newInstallPrefersRoot = true) { command ->
+                when {
+                    command == "id -u" -> "2000"
+                    command.contains("stat -c %u") -> deployed
+                    command == "su -c 'id -u' 2>/dev/null" -> {
+                        assertTrue(expectedRoot)
+                        "0"
+                    }
+                    else -> error("Unexpected probe: $command")
+                }
+            }
+            assertEquals(expectedRoot, privilege.useRoot)
+        }
+    }
+
+    @Test fun explicitPermissionChangeOverridesExistingRootDeployment() = runBlocking {
+        val privilege = RuntimePrivilege.detectForDeployment(directory, newInstallPrefersRoot = true, requestedRoot = false) { command ->
+            when {
+                command == "id -u" -> "0"
+                command.contains("stat -c %u") -> "root"
+                command == "su 2000 -c 'id -u' 2>/dev/null" -> "2000"
+                else -> error("Unexpected probe: $command")
+            }
+        }
+        assertFalse(privilege.useRoot)
+        assertEquals(RuntimePrivilege.Mode.ROOT_ADBD, privilege.manager)
+    }
     @Test fun disabledRootDoesNotPromptForSuOnShellDevice() {
         val commands = mutableListOf<String>()
         val privilege = detect(false, suUid = "0", commands = commands)

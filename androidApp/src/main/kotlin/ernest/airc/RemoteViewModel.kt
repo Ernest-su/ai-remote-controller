@@ -1,6 +1,8 @@
 package ernest.airc
 
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.flow.combine
 
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
@@ -10,7 +12,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -25,6 +26,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
 data class RemoteUiState(
@@ -32,24 +34,30 @@ data class RemoteUiState(
     val output: String = "",
     val busy: Boolean = false,
     val reconnecting: Boolean = false,
+    val checkingAdb: Boolean = false,
     val connectingDevice: RememberedDevice? = null,
     val submitting: Boolean = false,
     val connected: Boolean = false,
     val tools: List<String> = emptyList(),
     val touchBusy: Boolean = false,
     val feedback: RemoteFeedback = RemoteFeedback(),
-    val mediaStatus: String = "未连接设备",
     val history: List<RememberedDevice> = emptyList(),
     val discovered: List<DiscoveredService> = emptyList(),
+    val probedServices: List<DiscoveredService> = emptyList(),
     val adbDevices: List<DiscoveredAdbDevice> = emptyList(),
     val adbScanning: Boolean = false,
+    val runtimeDiscoveryError: String? = null,
+    val adbDiscoveryErrors: List<String> = emptyList(),
     val adbScanStatus: String = "打开设备页后扫描同网段 ADB",
+    val adbScanDetails: String? = null,
     internal val manualConnectionTarget: ManualConnectionTarget? = null,
     val selected: String? = null,
     val version: String? = null,
     val modelConfigured: Boolean = false,
     val qr: PairingQr? = null,
     val preferRoot: Boolean = false,
+    val savingRootPreference: Boolean = false,
+    val rootPreferenceFeedback: String = "",
     val keyHapticsEnabled: Boolean = true,
     val volumeKeysEnabled: Boolean = true,
     val keepAwake: Boolean = false,
@@ -65,6 +73,15 @@ data class RemoteUiState(
     val deviceInfo: DeviceInfo? = null,
     val deviceInfoLoading: Boolean = false,
     val deviceInfoError: String? = null,
+) {
+    internal val manuallyConnectingRemote: Boolean
+        get() = busy && (connectingDevice != null || qr != null)
+}
+
+internal data class OnlineRuntimeReleaseState(
+    val checking: Boolean = false,
+    val message: String = "",
+    val verified: Pair<RuntimeRelease, SignedRuntimeManifest>? = null,
 )
 
 class RemoteViewModel @JvmOverloads constructor(application: Application, private val connectionTimeoutMillis: Long = 900_000,
@@ -72,7 +89,11 @@ class RemoteViewModel @JvmOverloads constructor(application: Application, privat
     private val store = DeviceStore(application)
     private val connector = AdbConnector(application)
     private val installer = RuntimeInstaller(application)
+    private val onlineReleaseState = MutableStateFlow(OnlineRuntimeReleaseState())
+    internal val onlineRuntimeRelease = onlineReleaseState.asStateFlow()
+    private var onlineReleaseCheck: Job? = null
     private val runtime = RuntimeConnection { application.resources.configuration.locales[0].toLanguageTag() }
+    internal val runtimeSession = runtime.session
     internal val voice = AndroidVoiceController(application, viewModelScope, runtime)
     val tvInput = TvInputController(viewModelScope, getApplication(), runtime, { state.value.selected }) {
         val record = state.value.history.find { it.id == state.value.selected } ?: error("请先选择电视")
@@ -81,6 +102,7 @@ class RemoteViewModel @JvmOverloads constructor(application: Application, privat
         record.wirelessGuid?.let { connector.wireless(it, host, port) } ?: connector.tcp(host, port)
     }
     val screenshots = ScreenshotController(viewModelScope, runtime::screenshot)
+    val screenPreview = ScreenPreviewController(viewModelScope, runtime)
     val ascrcpyPreview = AscrcpyPreviewController(getApplication(),viewModelScope) {
         val record=state.value.history.find{it.id==state.value.selected} ?: error("请先选择目标设备")
         val host=record.host ?: error("没有保存目标地址")
@@ -105,6 +127,8 @@ class RemoteViewModel @JvmOverloads constructor(application: Application, privat
     val storageAnalysis = StorageAnalysisController(viewModelScope, runtime)
     val appIcons = AppIconController(viewModelScope, runtime)
     val appInstallation = AppInstallationController(viewModelScope, runtime)
+    val appCatalog = AppCatalogController(application, viewModelScope)
+    val catalogDelivery = CatalogDeliveryController(viewModelScope, runtime, appInstallation)
     val apkInspection = ApkInspectionController(viewModelScope, runtime)
     val filePreviews = FilePreviewClient(runtime)
     val textFiles = FileTextController(viewModelScope, runtime)
@@ -123,13 +147,11 @@ class RemoteViewModel @JvmOverloads constructor(application: Application, privat
         set(value) { field = value; adbSessionMutable.value = value }
     private var automaticReconnectEnabled = true
     private var recoveryForeground = true
-    private val mediaForeground = MutableStateFlow(true)
-    private val mediaPageVisible = MutableStateFlow(false)
-    internal fun setMediaControlVisible(visible: Boolean) { mediaPageVisible.value = visible }
     private var automaticTarget: RememberedDevice? = null
     private var connectionAutomatic = false
     private val adbMutex = Mutex()
     private var connectionJob: Job? = null
+    private var connectionRetirement: Job? = null
     private var connectionGeneration = 0L
     private val deploymentLocks = mutableMapOf<String, Mutex>()
     private var lastConnectionFailure = "连接未完成"
@@ -153,7 +175,6 @@ class RemoteViewModel @JvmOverloads constructor(application: Application, privat
     fun setConnectionForeground(foreground: Boolean) {
         recoveryForeground = foreground
         screenPower.setForeground(foreground)
-        mediaForeground.value = foreground
         if (!foreground) {
             mouse.stop()
             automaticConnection.stop()
@@ -189,7 +210,7 @@ class RemoteViewModel @JvmOverloads constructor(application: Application, privat
             if (automaticReconnectEnabled && !state.value.connected && automaticTarget?.host == service.host) automaticConnection.wake()
         },
         onLost = { name -> mutable.update { it.copy(discovered = it.discovered.filterNot { service -> service.name == name }) } },
-        onError = { /* Saved addresses and automatic retry remain usable without mDNS. */ },
+        onError = { error -> mutable.update { it.copy(runtimeDiscoveryError = "遥控服务 mDNS：$error") } },
     )
     init {
         viewModelScope.launch {
@@ -218,22 +239,10 @@ class RemoteViewModel @JvmOverloads constructor(application: Application, privat
         (state.value.history.find { it.id == lastId } ?: state.value.history.filter { it.runtimePort != null }.maxByOrNull { it.lastConnectedAt })
             ?.let { startAutomaticRecovery(it) }
     }
-    // The standard remote and dedicated player share ownership of foreground status polling.
-    private val mediaMonitor = viewModelScope.launch {
+    private val sessionCleanup = viewModelScope.launch {
         runtime.session.collectLatest { session ->
             if (session == null) {
-                quickRoutines.cancel(); schedules.clear(); tvInput.cancel(); appIcons.clear(); screenshots.clear(); ascrcpyPreview.stop(); files.clear(); urlDownloads.clear(); downloadDirectories.clear(); transfers.clear(); fileMedia.clear(); appManagement.clear(); appControl.clear(); appCache.clear(); systemActions.clear(); systemObservation.clear(); apkInspection.clear(); appInstallation.clear(); storageAnalysis.clear(); mediaControl.clear(); gamepad.clear(); virtualGamepad.clear(); mouse.stop(); remoteKeys.cancelAll()
-                mutable.update { it.copy(mediaStatus = "未连接设备") }
-            } else combine(mediaForeground, mediaPageVisible) { foreground, player -> foreground && !player }.collectLatest monitor@ { observe ->
-                if (observe) while (true) {
-                    if (runtime.session.value != session) return@monitor
-                    val send = runCatching { runtime.toolWriter() }.getOrNull() ?: return@monitor
-                    val status = try { structuredMediaStatusLabel(send("media.status", buildJsonObject {})) }
-                    catch (e: CancellationException) { throw e }
-                    catch (_: Exception) { "暂时无法获取播放状态" }
-                    if (runtime.session.value == session) mutable.update { it.copy(mediaStatus = status) }
-                    delay(3_000)
-                }
+                quickRoutines.cancel(); schedules.clear(); tvInput.cancel(); appIcons.clear(); screenshots.clear(); screenPreview.clear(); ascrcpyPreview.stop(); files.clear(); urlDownloads.clear(keepUnsubmittedDraft = true); downloadDirectories.clear(); transfers.clear(); fileMedia.clear(); appManagement.clear(); appControl.clear(); appCache.clear(); systemActions.clear(); systemObservation.clear(); catalogDelivery.clear(); apkInspection.clear(); appInstallation.clear(); storageAnalysis.clear(); mediaControl.clear(); gamepad.clear(); virtualGamepad.clear(); mouse.stop(); remoteKeys.cancelAll()
             }
         }
     }
@@ -293,23 +302,34 @@ class RemoteViewModel @JvmOverloads constructor(application: Application, privat
         mutable.update { it.copy(output = message) }
         feedback(FeedbackPhase.ERROR, message)
     }
-    fun scanAdbDevices() {
+    fun scanAdbDevices(servicePort: Int = 9876, debugPort: Int = 5555) {
         cancelAdbScan()
+        if (state.value.runtimeDiscoveryError != null) startDiscovery()
         adbScanJob = viewModelScope.launch {
-            wifiScanRanges(getApplication()).collectLatest { range ->
+            lanScanRanges(getApplication()).collectLatest { range ->
                 val generation = ++adbScanGeneration
+                mutable.update { it.copy(adbDiscoveryErrors = emptyList()) }
                 if (range == null) {
-                    mutable.update { it.copy(adbDevices = emptyList(), adbScanning = false, adbScanStatus = "请连接 Wi-Fi 后扫描同网段 ADB") }
+                    mutable.update { it.copy(adbDevices = emptyList(), probedServices = emptyList(), adbScanning = false, adbScanDetails = null, adbScanStatus = "请连接有可扫描 IPv4 网段的 Wi-Fi 或以太网") }
                     return@collectLatest
                 }
                 kotlinx.coroutines.coroutineScope {
-                    val ports = (listOf(5555) + state.value.history.mapNotNull { it.adbPort }).distinct()
-                    val scanned = java.util.concurrent.ConcurrentHashMap<String, DiscoveredAdbDevice>()
+                    val ports = listOf(debugPort, 5555).distinct()
+                    val savedAdbPorts = savedTcpAdbPorts(state.value.history)
+                    val scanned = java.util.concurrent.ConcurrentHashMap<Pair<String, Int>, DiscoveredAdbDevice>()
                     val advertised = java.util.concurrent.ConcurrentHashMap<String, DiscoveredAdbDevice>()
+                    val wireless = java.util.concurrent.ConcurrentHashMap<String, DiscoveredAdbDevice>()
                     val resolving = mutableMapOf<String, Job>()
                     fun publish() = mutable.update { state ->
                         if (generation == adbScanGeneration) state.copy(adbDevices =
-                            (advertised.values + scanned.values).distinctBy { it.host }.sortedBy { it.host }) else state
+                            (advertised.values + scanned.values + wireless.values).distinctBy { Triple(it.host, it.port.takeUnless { _ -> it.wireless }, it.wireless) }.sortedWith(compareBy({ it.host }, { it.port }))) else state
+                    }
+                    fun reportDiscoveryError(source: String, error: String) {
+                        mutable.update {
+                            if (generation == adbScanGeneration) {
+                                it.copy(adbDiscoveryErrors = it.adbDiscoveryErrors + "$source mDNS：$error")
+                            } else it
+                        }
                     }
                     val adbDiscovery = ServiceDiscovery(getApplication(), "_adb._tcp.", onFound = { service ->
                         // Verify the advertised endpoint without authorization or opening a shell.
@@ -323,30 +343,65 @@ class RemoteViewModel @JvmOverloads constructor(application: Application, privat
                                 if (device != null) { advertised[service.name] = device; publish() }
                             }
                         }
-                    }, onLost = { name -> resolving.remove(name)?.cancel(); advertised.remove(name); publish() })
-                    mutable.update { it.copy(adbDevices = emptyList(), adbScanning = true, adbScanStatus = "正在扫描 ${range.label} · ADB ${ports.joinToString(" / ")} · mDNS") }
+                    }, onLost = { name -> resolving.remove(name)?.cancel(); advertised.remove(name); publish() },
+                        onError = { reportDiscoveryError("TCP ADB", it) })
+                    val wirelessDiscovery = ServiceDiscovery(getApplication(), "_adb-tls-connect._tcp.", onFound = { service ->
+                        if (service.host in range.hosts) {
+                            wireless[service.name] = DiscoveredAdbDevice(service.host, port = service.port, wireless = true)
+                            publish()
+                        }
+                    }, onLost = { name -> wireless.remove(name); publish() },
+                        onError = { reportDiscoveryError("无线调试", it) })
+                    mutable.update { it.copy(adbDevices = emptyList(), probedServices = emptyList(), adbScanning = true, adbScanStatus = "正在扫描设备…", adbScanDetails = "${range.label} · ADB ${ports.joinToString(" / ")} · 遥控服务 $servicePort") }
                     adbDiscovery.start()
                     try {
+                        wirelessDiscovery.start()
                         try {
-                            AdbSubnetProbe.scan(range.hosts, ports, range.network.socketFactory) { device ->
-                                scanned[device.host] = device; publish()
+                            kotlinx.coroutines.coroutineScope {
+                                launch {
+                                    AdbSubnetProbe.scan(range.hosts, ports, range.network.socketFactory, savedAdbPorts) { device ->
+                                        scanned[device.host to device.port] = device; publish()
+                                    }
+                                }
+                                RuntimeSubnetProbe.scan(range.hosts, state.value.history, range.network.socketFactory, servicePort) { service ->
+                                    if (generation == adbScanGeneration) {
+                                        mutable.update { it.copy(probedServices = it.probedServices + service) }
+                                        if (automaticReconnectEnabled && !state.value.connected && automaticTarget?.id == service.attributes["id"]) {
+                                            automaticConnection.wake()
+                                        }
+                                    }
+                                }
                             }
-                            mutable.update { if (generation == adbScanGeneration) it.copy(adbScanStatus = "扫描完成 · ${range.label} · 持续发现 mDNS 设备") else it }
+                            mutable.update { if (generation == adbScanGeneration) it.copy(adbScanStatus = "网段扫描已结束") else it }
                         } catch (e: CancellationException) { throw e }
-                        catch (e: Exception) { mutable.update { if (generation == adbScanGeneration) it.copy(adbScanStatus = "ADB 扫描失败：${e.message}") else it } }
+                        catch (e: Exception) { mutable.update { if (generation == adbScanGeneration) it.copy(adbScanStatus = "网段扫描失败：${e.message}") else it } }
                         finally { mutable.update { if (generation == adbScanGeneration) it.copy(adbScanning = false) else it } }
                         kotlinx.coroutines.awaitCancellation()
-                    } finally { adbDiscovery.close() }
+                    } finally {
+                        wirelessDiscovery.close()
+                        adbDiscovery.close()
+                    }
                 }
             }
         }
     }
     fun cancelAdbScan() {
         adbScanGeneration++
-        adbScanJob?.cancel(); adbScanJob = null
-        mutable.update { if (it.adbScanning) it.copy(adbScanning = false, adbScanStatus = "扫描已停止，返回页面后重新扫描") else it }
+        val wasRunning = adbScanJob?.isActive == true
+        adbScanJob?.cancel()
+        adbScanJob = null
+        mutable.update {
+            it.copy(
+                adbDevices = emptyList(), probedServices = emptyList(), adbDiscoveryErrors = emptyList(), adbScanning = false,
+                adbScanDetails = null,
+                adbScanStatus = if (wasRunning) "扫描已停止，返回页面后重新扫描" else it.adbScanStatus,
+            )
+        }
     }
-    fun startDiscovery() = discovery.start()
+    fun startDiscovery() {
+        mutable.update { it.copy(runtimeDiscoveryError = null) }
+        discovery.start()
+    }
     fun stopDiscovery() { cancelAdbScan(); discovery.close(); mutable.update { it.copy(discovered = emptyList()) } }
 
     /** Leave an in-flight atomic deployment its own ADB channel until it finishes or rolls back. */
@@ -357,25 +412,33 @@ class RemoteViewModel @JvmOverloads constructor(application: Application, privat
         connectionJob = null
         previous?.cancel()
         val retired = if (detachAdb) adb.also { adb = null } else null
-        if (previous != null && !previous.isCompleted) viewModelScope.launch {
-            try { kotlinx.coroutines.withTimeoutOrNull(100_000) { previous.join() } }
-            finally { retired?.close() }
+        if (previous != null && !previous.isCompleted) {
+            val earlier = connectionRetirement
+            connectionRetirement = viewModelScope.launch {
+                try {
+                    earlier?.join()
+                    kotlinx.coroutines.withTimeoutOrNull(100_000) { previous.join() }
+                } finally {
+                    retired?.close()
+                }
+            }
         } else retired?.close()
     }
     private fun connection(disconnectRuntime: Boolean = true, automatic: Boolean = false,
-        timeoutMillis: Long = connectionTimeoutMillis, target: RememberedDevice? = automaticTarget, displayTarget: RememberedDevice? = target, action: suspend () -> Unit) {
+        timeoutMillis: Long = connectionTimeoutMillis, target: RememberedDevice? = automaticTarget,
+        displayTarget: RememberedDevice? = target.takeIf { disconnectRuntime }, checkingAdb: Boolean = false, action: suspend () -> Unit) {
         if (automatic && state.value.busy) return
         if (!automatic) {
             if (disconnectRuntime) automaticReconnectEnabled = false
             automaticConnection.stop()
             if (disconnectRuntime) automaticTarget = target
         }
-        // Explicit connection choices supersede any previous attempt immediately.
         retireConnection(detachAdb = disconnectRuntime || connectionJob?.isCompleted == false)
+        val previousCleanup = connectionRetirement
         val connectionToken = connectionGeneration
         connectionAutomatic = automatic
         connectionJob = viewModelScope.launch {
-            mutable.update { it.copy(busy = !automatic, reconnecting = automatic, connectingDevice = displayTarget, status = if (automatic) "正在自动连接设备…" else "正在连接…", qr = null) }
+            mutable.update { it.copy(busy = !automatic, reconnecting = automatic, checkingAdb = checkingAdb, connectingDevice = displayTarget, status = if (automatic) "正在自动连接设备…" else "正在连接…", qr = null) }
             val stages = ConnectionDeadline { message ->
                 if (connectionToken == connectionGeneration) mutable.update { it.copy(status = message) }
             }
@@ -389,7 +452,7 @@ class RemoteViewModel @JvmOverloads constructor(application: Application, privat
                     if (disconnectRuntime) runtime.disconnect()
                     lastConnectionFailure = stages.retryReason(timedOut = true)
                     val message = if (automatic) lastConnectionFailure else checkNotNull(failure)
-                    mutable.update { it.copy(busy = false, reconnecting = automatic, connectingDevice = if (automatic) it.connectingDevice else null, qr = null, status = message) }
+                    mutable.update { it.copy(busy = false, reconnecting = automatic, checkingAdb = false, connectingDevice = if (automatic) it.connectingDevice else null, qr = null, status = message) }
                     if (!automatic) {
                         feedback(FeedbackPhase.ERROR, message)
                         if (disconnectRuntime && automaticTarget != null) {
@@ -407,7 +470,13 @@ class RemoteViewModel @JvmOverloads constructor(application: Application, privat
                     }
                     runtime.disconnect()
                 }
-                withContext(stages) { action() }
+                withContext(stages) {
+                    if (previousCleanup?.isCompleted == false) {
+                        mutable.update { it.copy(status = "正在结束上一次连接…") }
+                        previousCleanup.join()
+                    }
+                    action()
+                }
             }
             catch (e: kotlinx.coroutines.TimeoutCancellationException) {
                 if (connectionToken != connectionGeneration) return@launch
@@ -419,6 +488,14 @@ class RemoteViewModel @JvmOverloads constructor(application: Application, privat
             catch (e: CancellationException) { if (connectionToken == connectionGeneration) mutable.update { it.copy(status = "已取消") }; throw e }
             catch (e: Exception) {
                 if (connectionToken != connectionGeneration) return@launch
+                if (e is RuntimeDeviceChanged) {
+                    automaticReconnectEnabled = false
+                    automaticTarget = null
+                    val message = e.message.orEmpty()
+                    mutable.update { it.copy(reconnecting = false, connectingDevice = null, status = message) }
+                    feedback(FeedbackPhase.ERROR, message)
+                    return@launch
+                }
                 val timedOut = generateSequence<Throwable>(e) { it.cause }.any {
                     it is kotlinx.coroutines.TimeoutCancellationException || it is java.net.SocketTimeoutException
                 }
@@ -432,7 +509,7 @@ class RemoteViewModel @JvmOverloads constructor(application: Application, privat
                 deadline.cancel()
                 if (connectionToken == connectionGeneration) {
                     connectionAutomatic = false
-                    mutable.update { it.copy(busy = false, qr = null, connectingDevice = if (automatic && !it.connected) it.connectingDevice else null) }
+                    mutable.update { it.copy(busy = false, checkingAdb = false, qr = null, connectingDevice = if (automatic && !it.connected) it.connectingDevice else null) }
                     if (!automatic && (disconnectRuntime || automaticReconnectEnabled) && !state.value.connected && automaticTarget != null) {
                         automaticReconnectEnabled = true
                         startAutomaticRecovery(checkNotNull(automaticTarget), initialDelayMillis = 3_000)
@@ -444,15 +521,38 @@ class RemoteViewModel @JvmOverloads constructor(application: Application, privat
     fun diagnose(host: String, port: Int) {
         val session = adb?.takeIf { it.host == host.trim() }
         val probe: (suspend () -> String)? = session?.let { selected -> { withContext(Dispatchers.IO) { selected.client.shell("id -u").text().trim().let { uid -> check(uid.toIntOrNull() != null) { "ADB 身份查询失败，请检查授权。" }; "已授权会话，UID $uid" } } } }
-        diagnostics.run(host, port, probe) {
-            val found = state.first { current -> current.discovered.any { it.host == host.trim() && it.port == port } }
-                .discovered.first { it.host == host.trim() && it.port == port }
+        if (diagnostics.state.value.running) return
+        val resolved = MutableStateFlow(emptySet<String>())
+        viewModelScope.launch(Dispatchers.IO) {
+            resolved.value = runCatching {
+                val name = host.trim().removeSurrounding("[", "]")
+                java.net.InetAddress.getAllByName(name).mapNotNull { it.hostAddress }.toSet()
+            }.getOrDefault(emptySet())
+        }
+        diagnostics.run(host, port, probe) { deviceId ->
+            val found = combine(state, resolved) { current, addresses ->
+                current.discovered.diagnosticAdvertisement(host, port, addresses, deviceId)
+            }.mapNotNull { it }.first()
             DiagnosticStage("mDNS", DiagnosticOutcome.PASSED, null, "已观察到匹配公告：${found.name}")
         }
     }
 
     fun tcp(host: String, port: Int, runtimePort: Int) = connection(target = connectionTarget(host.trim(), port, runtimePort)) {
         attach(connector.tcp(host.trim(), port), ConnectionMethod.TCP, runtimePort)
+    }
+    fun checkAdb(host: String, port: Int) = connection(disconnectRuntime = false, target = null, checkingAdb = true) {
+        connector.tcp(host, port).use { session ->
+            val description = withContext(Dispatchers.IO) {
+                adbAttempt(10_000, session::close) {
+                    val model = session.client.shell("getprop ro.product.model").text().trim()
+                    val sdk = session.client.shell("getprop ro.build.version.sdk").text().trim().toIntOrNull()
+                    val abis = session.client.shell("getprop ro.product.cpu.abilist").text().trim()
+                    check(sdk != null && abis.isNotBlank()) { "无法读取目标 Android 版本或 ABI" }
+                    "ADB 已连接 · $model · API $sdk · $abis"
+                }
+            }
+            mutable.update { it.copy(status = description) }
+        }
     }
     fun pair(host: String, pairingPort: Int, code: String, runtimePort: Int, connectionPort: Int? = null) = connection(target = null, displayTarget = connectionTarget(host.trim(), connectionPort ?: 5555, runtimePort)) {
         mutable.update { it.copy(status = "配对并发现目标连接端口…") }
@@ -467,22 +567,25 @@ class RemoteViewModel @JvmOverloads constructor(application: Application, privat
         automaticReconnectEnabled = false; automaticConnection.stop()
         retireConnection()
         if (!state.value.connected) runtime.disconnect()
-        mutable.update { it.copy(busy = false, reconnecting = false, connectingDevice = null, qr = null, status = "已取消") }
+        mutable.update { it.copy(busy = false, reconnecting = false, checkingAdb = false, connectingDevice = null, qr = null, status = "已取消") }
     }
 
-    private suspend fun attach(session: AdbSession, method: ConnectionMethod, runtimePort: Int, releaseUrl: String? = null) {
+    private suspend fun attach(session: AdbSession, method: ConnectionMethod, runtimePort: Int, onlineRelease: Pair<RuntimeRelease, SignedRuntimeManifest>? = null,
+        expectedDeviceId: String? = null, restoreOnline: Boolean = false, clearOnline: Boolean = false,
+    ) {
         val operation = currentCoroutineContext()
         operation.ensureActive()
         if (adb !== session) adb?.close()
         adb = session
-        mutable.update { it.copy(connectingDevice = connectionTarget(session.host, session.port, runtimePort)) }
+        mutable.update { it.copy(connectingDevice = connectionTarget(session.host, session.port, runtimePort), qr = null) }
         try {
             connectionStage(ConnectionStage.WAIT)
             deploymentLocks.getOrPut(session.host) { Mutex() }.withLock {
                 operation.ensureActive()
                 connectionStage(ConnectionStage.PREPARE)
+                if (expectedDeviceId != null) installer.verifyDeviceId(session.client, expectedDeviceId, state.value.preferRoot)
                 val model = withContext(Dispatchers.IO) { session.client.shell("getprop ro.product.model").text().trim() }
-                val known = state.value.history.find {
+                val known = expectedDeviceId?.let { id -> state.value.history.find { it.id == id } } ?: state.value.history.find {
                     (session.guid != null && it.wirelessGuid == session.guid) || (it.host == session.host && it.adbPort == session.port)
                 }
                 val adbRecord = RememberedDevice(known?.id ?: "adb:${session.guid ?: "${session.host}:${session.port}"}",
@@ -492,66 +595,134 @@ class RemoteViewModel @JvmOverloads constructor(application: Application, privat
                 // A successful ADB session survives an interrupted or failed deployment.
                 val history = withContext(Dispatchers.IO) { store.remember(adbRecord) }
                 mutable.update { it.copy(history = history, connectingDevice = history.firstOrNull { record -> record.id == adbRecord.id } ?: adbRecord) }
-                val release = installer.install(session.client, releaseUrl, runtimePort, state.value.preferRoot) { message -> if (operation.isActive) mutable.update { it.copy(status = message) } }
+                val signed = onlineRelease?.second
+                val savedRelease = expectedDeviceId?.takeIf { restoreOnline }?.let { installer.savedRelease(it) }
+                val release = installer.install(session.client, runtimePort = runtimePort, preferRoot = state.value.preferRoot,
+                    savedOnlineRelease = onlineRelease?.first ?: savedRelease,
+                ) { message -> if (operation.isActive) mutable.update { it.copy(status = message) } }
                 operation.ensureActive()
                 mutable.update { it.copy(status = "启动目标服务…") }
                 val actualPort = installer.start(session.client, runtimePort, state.value.preferRoot)
                 try {
-                    attachRuntime(session.host, actualPort, method, session.port, session.guid, model, previousId = adbRecord.id, expectedRelease = release)
+                    attachRuntime(session.host, actualPort, method, session.port, session.guid, model, previousId = adbRecord.id, expectedRelease = release, expectedDeviceId = expectedDeviceId)
                 } catch (e: RuntimeAlignmentRequired) {
                     // The file may already be current while an older executable is still running.
                     mutable.update { it.copy(status = "目标文件已对齐，正在重启旧服务…") }
                     val restartedPort = installer.restart(session.client, actualPort, state.value.preferRoot)
-                    attachRuntime(session.host, restartedPort, method, session.port, session.guid, model, previousId = adbRecord.id, expectedRelease = release)
+                    attachRuntime(session.host, restartedPort, method, session.port, session.guid, model, previousId = adbRecord.id, expectedRelease = release, expectedDeviceId = expectedDeviceId)
                 }
+                val deviceId = runtime.session.value?.deviceId
+                if (deviceId != null && signed != null && !installer.saveRelease(deviceId, signed)) {
+                    mutable.update { it.copy(status = "已连接，无法保存在线发布选择") }
+                }
+                if (deviceId != null && clearOnline) installer.forgetRelease(deviceId)
             }
         } catch (e: Exception) { session.close(); if (adb === session) adb = null; throw e }
     }
 
-    private suspend fun attachRuntime(host: String, port: Int, method: ConnectionMethod?, adbPort: Int?, guid: String?, model: String?, previousId: String? = null, expectedRelease: RuntimeRelease? = null) {
+    private suspend fun attachRuntime(host: String, port: Int, method: ConnectionMethod?, adbPort: Int?, guid: String?, model: String?, previousId: String? = null, expectedRelease: RuntimeRelease? = null, expectedDeviceId: String? = null) {
         currentCoroutineContext().ensureActive()
+        cancelDeviceInfoRead()
+        mutable.update { it.copy(deviceInfo = null, deviceInfoError = null) }
         connectionStage(ConnectionStage.RUNTIME)
-        quickRoutines.cancel(); schedules.clear(); tvInput.cancel(); appIcons.clear(); screenshots.clear(); ascrcpyPreview.stop(); files.clear(); urlDownloads.clear(); downloadDirectories.clear(); transfers.clear(); fileMedia.clear(); appManagement.clear(); appControl.clear(); appCache.clear(); systemActions.clear(); systemObservation.clear(); apkInspection.clear(); appInstallation.clear(); storageAnalysis.clear(); mediaControl.clear(); gamepad.clear(); virtualGamepad.clear(); mouse.stop(); remoteKeys.cancelAll()
-        val status = runtime.connect(host, port, expectedRelease ?: withContext(Dispatchers.IO) { installer.bundledRelease() })
+        quickRoutines.cancel(); schedules.clear(); tvInput.cancel(); appIcons.clear(); screenshots.clear(); screenPreview.clear(); ascrcpyPreview.stop(); files.clear(); urlDownloads.clear(keepUnsubmittedDraft = true); downloadDirectories.clear(); transfers.clear(); fileMedia.clear(); appManagement.clear(); appControl.clear(); appCache.clear(); systemActions.clear(); systemObservation.clear(); catalogDelivery.clear(); apkInspection.clear(); appInstallation.clear(); storageAnalysis.clear(); mediaControl.clear(); gamepad.clear(); virtualGamepad.clear(); mouse.stop(); remoteKeys.cancelAll()
+        val savedRelease = expectedDeviceId?.takeIf { expectedRelease == null }?.let { installer.savedRelease(it) }
+        val status = runtime.connect(host, port, expectedRelease ?: withContext(Dispatchers.IO) { installer.bundledRelease() },
+            expectedDeviceId, alternativeRelease = savedRelease)
         val previous = state.value.history.find { it.id == status.deviceId }
         val record = RememberedDevice(status.deviceId, model?.ifBlank { null } ?: previous?.name ?: status.name ?: "AI 设备",
-            method ?: previous?.method ?: ConnectionMethod.TCP, host, adbPort ?: previous?.adbPort,
+            method ?: previous?.method ?: ConnectionMethod.TCP, host, adbPort ?: previous?.takeIf { it.host == host }?.adbPort,
             guid ?: previous?.wirelessGuid, port, System.currentTimeMillis())
         val history = withContext(Dispatchers.IO) { store.remember(record, previousId) }
         releasePreferences.edit().putString("last-connected-device", record.id).apply()
         automaticReconnectEnabled = true
         automaticTarget = record
         tvInput.selectTarget(record.id)
-        mutable.update { it.copy(connected = true, reconnecting = false, connectingDevice = null, status = "已连接 ${history.first { it.id == record.id }.visibleName}", selected = record.id, version = status.version, tools = status.tools, runtimeUid = status.uid, modelConfigured = status.modelConfigured, history = history, shortcuts = readShortcuts(record.id), routines = readRoutines(record.id), remoteLayout = readRemoteLayout(record.id)) }
+        val deviceChanged = state.value.selected != record.id
+        if (deviceChanged) {
+            appsGeneration++
+            appsJob?.cancel()
+        }
+        mutable.update { current ->
+            val next = if (deviceChanged) current.copy(apps = emptyList(), appsLoading = false, appsSizing = false, appsError = null)
+                else current
+            next.copy(
+                connected = true, reconnecting = false, connectingDevice = null,
+                status = "已连接 ${history.first { it.id == record.id }.visibleName}",
+                selected = record.id, version = status.version, tools = status.tools, runtimeUid = status.uid,
+                modelConfigured = status.modelConfigured, history = history, shortcuts = readShortcuts(record.id),
+                routines = readRoutines(record.id), remoteLayout = readRemoteLayout(record.id),
+            )
+        }
     }
 
-    fun discovered(service: DiscoveredService, adbPort: Int? = null) = connection(target = connectionTarget(service.host, adbPort ?: 5555, service.port)) {
-        adb?.close(); adb = null
-        val known = state.value.history.firstOrNull { it.id == service.attributes["id"] }
-        connectWithDeploymentFallback(service.host, service.port, adbPort ?: known?.adbPort, known?.wirelessGuid,
-            known?.method ?: ConnectionMethod.TCP, service.attributes["name"])
+    fun connectLan(host: String, port: Int) {
+        val target = RememberedDevice("pending:$host:$port", host, ConnectionMethod.TCP,
+            host = host, runtimePort = port, lastConnectedAt = 0)
+        connection(target = null, displayTarget = target) {
+            attachRuntime(host, port, method = null, adbPort = null, guid = null, model = null)
+        }
+    }
+
+    fun discovered(service: DiscoveredService, adbPort: Int? = null, expectedDeviceId: String? = null) {
+        val id = service.attributes["id"]?.takeIf(String::isNotBlank) ?: expectedDeviceId
+        val known = state.value.history.firstOrNull { it.id == id }
+        val savedPort = known?.takeIf { it.host == service.host }?.adbPort
+        val debugPort = if (known?.wirelessGuid != null) savedPort else adbPort ?: savedPort
+        val target = known?.copy(host = service.host, runtimePort = service.port, adbPort = debugPort)
+            ?: RememberedDevice(
+                id ?: "adb:${service.host}:${debugPort ?: 5555}",
+                service.attributes["name"]?.takeIf(String::isNotBlank) ?: service.name.ifBlank { service.host },
+                ConnectionMethod.TCP,
+                host = service.host, adbPort = debugPort ?: 5555, runtimePort = service.port, lastConnectedAt = 0,
+            )
+        connection(target = target) {
+            adb?.close(); adb = null
+            connectWithDeploymentFallback(service.host, service.port, debugPort, target.wirelessGuid,
+                target.method, service.attributes["name"], id, savedTcpPort = savedPort)
+        }
     }
 
     fun reconnect(device: RememberedDevice) = reconnectDevice(device, automatic = false)
 
     private fun reconnectDevice(device: RememberedDevice, automatic: Boolean) = connection(automatic = automatic, target = device) {
         adb?.close(); adb = null
-        // Reuse LAN only after its running bytes match the bundled release.
-        val live = state.value.discovered.find { it.attributes["id"] == device.id }
+        // Reuse LAN only after its running bytes match a locally trusted release.
+        val discoveries = state.value.let { it.discovered + it.probedServices }
+        val live = preferredDiscoveredService(discoveries.filter { it.attributes["id"] == device.id }, device)
         val host = live?.host ?: device.host ?: error("没有保存目标地址")
         val port = live?.port ?: device.runtimePort ?: 9876
-        connectWithDeploymentFallback(host, port, device.adbPort, device.wirelessGuid, device.method, device.name)
+        val discoveredPorts = state.value.adbDevices.filter { it.host == host && !it.wireless }.map { it.port }
+        val discoveredPort = (discoveredPorts.firstOrNull { it == device.adbPort } ?: discoveredPorts.singleOrNull())
+            .takeIf { device.method == ConnectionMethod.TCP }
+        val savedPort = device.adbPort.takeIf { host == device.host }
+        val debugPort = discoveredPort ?: savedPort
+        connectWithDeploymentFallback(host, port, debugPort, device.wirelessGuid, device.method, device.name,
+            device.id.takeUnless { it.startsWith("adb:") }, savedTcpPort = savedPort)
     }
 
-    private suspend fun connectWithDeploymentFallback(host: String, port: Int, adbPort: Int?, guid: String?, method: ConnectionMethod, name: String?) {
-        val target = ManualConnectionTarget(host, adbPort ?: 5555, port)
-        mutable.update { it.copy(connectingDevice = (it.connectingDevice ?: connectionTarget(host, target.adbPort, port)).copy(host = host)) }
+    private suspend fun connectWithDeploymentFallback(
+        host: String, port: Int, adbPort: Int?, guid: String?, method: ConnectionMethod, name: String?,
+        expectedDeviceId: String?, savedTcpPort: Int?,
+    ) {
+        val tcpPorts = if (expectedDeviceId == null) listOf(adbPort ?: 5555)
+            else tcpAdbRecoveryPorts(adbPort, savedTcpPort)
+        val target = ManualConnectionTarget(host, if (guid == null) tcpPorts.first() else adbPort ?: 5555, port)
+        mutable.update { it.copy(connectingDevice = (it.connectingDevice ?: connectionTarget(host, target.adbPort, port)).copy(host = host, runtimePort = port)) }
         connectLanOrDeploy(target,
-            connectRuntime = { attachRuntime(host, port, method, adbPort, guid, name) },
+            connectRuntime = { attachRuntime(host, port, method, adbPort, guid, name, expectedDeviceId = expectedDeviceId) },
             deploy = {
-                val session = if (guid != null) connector.wireless(guid, host, adbPort)
-                    else connector.tcp(host, target.adbPort)
-                attach(session, if (guid == null) ConnectionMethod.TCP else method, port)
+                val endpoint = connectionTarget(host, target.adbPort, port).copy(method = method, wirelessGuid = guid)
+                val session = if (guid == null) {
+                    connectTcpRecovery(tcpPorts) { candidate ->
+                        val candidateEndpoint = endpoint.copy(adbPort = candidate)
+                        adbConnectionFactory?.invoke(candidateEndpoint) ?: connector.tcp(host, candidate)
+                    }
+                } else {
+                    adbConnectionFactory?.invoke(endpoint) ?: connector.wireless(guid, host, adbPort)
+                }
+                attach(session, if (guid == null) ConnectionMethod.TCP else method, port,
+                    expectedDeviceId = expectedDeviceId, restoreOnline = true)
             },
             onDeploying = { message -> mutable.update { it.copy(status = if (!connectionAutomatic) message
                 else if (message.startsWith("被控端程序")) "被控端版本不一致，正在准备更新…" else "遥控服务未连接，正在尝试 ADB…") } },
@@ -571,8 +742,21 @@ class RemoteViewModel @JvmOverloads constructor(application: Application, privat
     } }
 
     fun forget(id: String) {
+        if (automaticTarget?.id == id) {
+            automaticTarget = null
+            automaticReconnectEnabled = false
+            automaticConnection.stop()
+            if (!state.value.connected && connectionAutomatic) {
+                retireConnection()
+                runtime.disconnect()
+            }
+            if (state.value.reconnecting) {
+                mutable.update { it.copy(reconnecting = false, connectingDevice = null, status = "已停止自动重连") }
+            }
+        }
         viewModelScope.launch(Dispatchers.IO) {
             val history = store.remove(id)
+            installer.forgetRelease(id)
             listOf("app-shortcuts", "quick-routines", "remote-layout").forEach { file ->
                 getApplication<Application>().getSharedPreferences(file, android.content.Context.MODE_PRIVATE).edit().remove(id).apply()
             }
@@ -605,6 +789,19 @@ class RemoteViewModel @JvmOverloads constructor(application: Application, privat
         val send = runCatching { runtime.toolWriter() }.getOrNull() ?: return
         execute { send("remote.key", buildJsonObject { put("key", key) }) }
     }
+    internal fun leaveDeviceInformation() {
+        cancelDeviceInfoRead()
+        if (systemObservation.state.value.loading) systemObservation.clear()
+        systemActions.cancelPreparation()
+    }
+
+    private fun cancelDeviceInfoRead() {
+        deviceInfoGeneration++
+        deviceInfoJob?.cancel()
+        deviceInfoJob = null
+        mutable.update { it.copy(deviceInfoLoading = false) }
+    }
+
     fun refreshDeviceInfo() {
         if (!state.value.connected || state.value.deviceInfoLoading) return
         val send = runCatching { runtime.toolWriter() }.getOrNull() ?: return
@@ -671,9 +868,8 @@ class RemoteViewModel @JvmOverloads constructor(application: Application, privat
         if (device == null) return RemoteLayout()
         return runCatching { Json.decodeFromString<RemoteLayout>(getApplication<Application>().getSharedPreferences("remote-layout", 0).getString(device, "{}")!!).takeIf { it.valid() } ?: RemoteLayout() }.getOrDefault(RemoteLayout())
     }
-    fun saveRemoteLayout(layout: RemoteLayout) {
-        val device = state.value.selected ?: return
-        if (!layout.valid()) return
+    fun saveRemoteLayout(layout: RemoteLayout, device: String? = state.value.selected) {
+        if (device == null || state.value.selected != device || !layout.valid()) return
         getApplication<Application>().getSharedPreferences("remote-layout", 0).edit().putString(device, Json.encodeToString(layout)).apply()
         mutable.update { if (it.selected == device) it.copy(remoteLayout = layout) else it }
     }
@@ -749,22 +945,22 @@ class RemoteViewModel @JvmOverloads constructor(application: Application, privat
         val value = getApplication<Application>().getSharedPreferences("quick-routines", android.content.Context.MODE_PRIVATE).getString(device, null) ?: return emptyList()
         return runCatching { Json.decodeFromString<List<QuickRoutine>>(value).filter { it.valid() }.distinctBy { it.id }.take(20) }.getOrDefault(emptyList())
     }
-    fun saveRoutine(routine: QuickRoutine) {
-        if (!routine.valid() || quickRoutines.state.value.busy) return
-        val current = readRoutines(state.value.selected)
+    fun saveRoutine(routine: QuickRoutine, device: String?) {
+        if (device == null || state.value.selected != device || !routine.valid() || quickRoutines.state.value.busy) return
+        val current = readRoutines(device)
         if (current.size >= 20 && current.none { it.id == routine.id }) return
-        writeRoutines(current.filterNot { it.id == routine.id } + routine)
+        writeRoutines(device, current.filterNot { it.id == routine.id } + routine)
     }
-    fun removeRoutine(id: String) {
-        if (quickRoutines.state.value.busy) return
-        writeRoutines(readRoutines(state.value.selected).filterNot { it.id == id })
-        state.value.selected?.let { quickRoutines.forget(it, id); LauncherActions.forget(getApplication(), it, id) }
+    fun removeRoutine(id: String, device: String?) {
+        if (device == null || state.value.selected != device || quickRoutines.state.value.busy) return
+        writeRoutines(device, readRoutines(device).filterNot { it.id == id })
+        quickRoutines.forget(device, id)
+        LauncherActions.forget(getApplication(), device, id)
     }
-    private fun writeRoutines(value: List<QuickRoutine>) {
-        val device = state.value.selected ?: return
+    private fun writeRoutines(device: String, value: List<QuickRoutine>) {
         getApplication<Application>().getSharedPreferences("quick-routines", android.content.Context.MODE_PRIVATE).edit()
             .putString(device, Json.encodeToString(kotlinx.serialization.builtins.ListSerializer(QuickRoutine.serializer()), value)).apply()
-        mutable.update { it.copy(routines = value) }
+        mutable.update { if (it.selected == device) it.copy(routines = value) else it }
     }
     private fun readShortcuts(device: String?): AppShortcuts {
         if (device == null) return AppShortcuts()
@@ -786,11 +982,21 @@ class RemoteViewModel @JvmOverloads constructor(application: Application, privat
         runCatching { incomingShare(intent, ++shareId) }.getOrElse { IncomingShare(shareId, error = "无法读取分享内容，请重新分享。") }?.let { shareMutable.value = it }
     }
     fun discardShare() { shareMutable.value = null }
-    suspend fun prepareSharedUpload(uri: android.net.Uri) {
-        check(!transfers.state.value.running) { "请等待当前传输完成。" }
-        transfers.select(sharedUploadSource(getApplication(), uri))
+    suspend fun prepareSharedUpload(id: Long, uri: android.net.Uri): Boolean {
+        val source = sharedUploadSource(getApplication(), uri)
+        if (shareMutable.value?.id != id) return false
+        check(!textFiles.state.value.open && !uploadSubmissionBlocked(transfers.state.value, batchTransfers.state.value)) {
+            "请先结束当前文件操作。"
+        }
+        uploadDraft.select(listOf(source))
+        return true
     }
     private var textSubmissionGeneration = 0L
+    private val mutableCommandDraft = MutableStateFlow(CommandDraft())
+    val commandDraft = mutableCommandDraft.asStateFlow()
+
+    fun updateCommandDraft(value: String) { mutableCommandDraft.update { it.edit(value) } }
+
     fun stopText() {
         val send = runCatching { runtime.commandWriter() }.getOrNull() ?: return
         viewModelScope.launch { runCatching { send("cancel_text", buildJsonObject {}) }.onFailure { showMessage(it.message ?: "停止失败") } }
@@ -801,10 +1007,21 @@ class RemoteViewModel @JvmOverloads constructor(application: Application, privat
         if (!state.value.modelConfigured) { showMessage("请先在「功能 → 模型配置」配置目标设备的模型"); return false }
         val send = runCatching { runtime.textWriter(observeScreen) }.getOrNull() ?: return false
         val submission = ++textSubmissionGeneration
+        val submittedDraft = mutableCommandDraft.value.takeIf { it.text == text }
         mutable.update { it.copy(output = "正在思考…", submitting = true) }
         val token = feedback(FeedbackPhase.THINKING)
         execute(token) {
-            try { send(text.trim()) { progress(token, it) } }
+            val accepted = AtomicBoolean()
+            fun acceptDraft() {
+                if (submission != textSubmissionGeneration || !accepted.compareAndSet(false, true)) return
+                submittedDraft?.let { mutableCommandDraft.compareAndSet(it, it.edit("")) }
+            }
+            try {
+                send(text.trim()) {
+                    acceptDraft()
+                    progress(token, it)
+                }.also { acceptDraft() }
+            }
             finally { if (submission == textSubmissionGeneration) mutable.update { it.copy(submitting = false) } }
         }
         return true
@@ -840,27 +1057,63 @@ class RemoteViewModel @JvmOverloads constructor(application: Application, privat
     }
 
     private fun connectionTarget(host: String, port: Int, runtimePort: Int): RememberedDevice {
-        val known = state.value.history.find { it.host == host && it.adbPort == port }
-        return known?.copy(runtimePort = runtimePort) ?: RememberedDevice("adb:$host:$port", deviceListEntries(state.value).firstOrNull { it.host == host }?.name ?: host, ConnectionMethod.TCP, host, port, runtimePort = runtimePort, lastConnectedAt = 0)
+        val known = state.value.history.singleOrNull { it.host == host && it.adbPort == port }
+        return known?.copy(runtimePort = runtimePort) ?: RememberedDevice("adb:$host:$port", deviceListEntries(state.value).firstOrNull { it.host == host && it.adbDevice?.port == port }?.name ?: host, ConnectionMethod.TCP, host, port, runtimePort = runtimePort, lastConnectedAt = 0)
     }
     private suspend fun selectedAdb(): AdbSession = adbMutex.withLock {
         val record = state.value.history.find { it.id == state.value.selected } ?: error("请先选择目标设备")
-        val port = record.adbPort ?: error("此设备尚未保存调试授权，请先连接设备")
-        val host = record.host ?: error("没有保存目标地址")
+        check(record.hasAdbManagementEndpoint) { "此设备尚未保存调试授权，请先连接设备" }
+        val host = checkNotNull(record.host)
+        val port = record.adbPort?.takeIf { it in 1..65535 }
+        val guid = record.wirelessGuid?.takeIf { it.isNotBlank() }
         val generation = connectionGeneration
+        suspend fun verify(session: AdbSession) {
+            if (!record.id.startsWith("adb:")) {
+                try {
+                    installer.verifyDeviceId(session.client, record.id, state.value.preferRoot)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    if (generation == connectionGeneration) {
+                        mutable.update { it.copy(output = error.message ?: "无法通过 ADB 核对已保存的设备") }
+                    }
+                    throw error
+                }
+            }
+            check(generation == connectionGeneration && state.value.selected == record.id) { "目标连接已改变" }
+        }
         adb?.let { cached ->
             if (cached.host == host && cached.port == port && cached.client.state.value is ernest.ascrcpy.adb.AdbConnectionState.Connected) {
-                try { adbAttempt(3_000, cached::close) { cached.client.shell("true") }; return@withLock cached }
-                catch (error: CancellationException) { currentCoroutineContext().ensureActive() }
-                catch (_: Exception) { /* Recreate a failed management channel before doing any operation. */ }
+                val responsive = try {
+                    adbAttempt(3_000, cached::close) { cached.client.shell("true") }
+                    true
+                } catch (error: CancellationException) {
+                    currentCoroutineContext().ensureActive()
+                    false
+                } catch (_: Exception) {
+                    false
+                }
+                if (responsive) {
+                    try {
+                        verify(cached)
+                        return@withLock cached
+                    } catch (error: Exception) {
+                        if (adb === cached) adb = null
+                        cached.close()
+                        throw error
+                    }
+                }
             }
             if (adb === cached) adb = null
             cached.close()
         }
         val session = adbConnectionFactory?.invoke(record)
-            ?: record.wirelessGuid?.let { connector.wireless(it, host, port) } ?: connector.tcp(host, port)
-        if (generation != connectionGeneration || state.value.selected != record.id) {
-            session.close(); error("目标连接已改变")
+            ?: guid?.let { connector.wireless(it, host, port) } ?: connector.tcp(host, checkNotNull(port))
+        try {
+            verify(session)
+        } catch (error: Exception) {
+            session.close()
+            throw error
         }
         adb = session
         val history = withContext(Dispatchers.IO) { store.remember(record.copy(host = session.host, adbPort = session.port)) }
@@ -871,20 +1124,96 @@ class RemoteViewModel @JvmOverloads constructor(application: Application, privat
         val output = installer.status(selectedAdb().client, state.value.preferRoot)
         mutable.update { it.copy(output = output, status = "已查询目标服务状态") }
     }
-    fun setPreferRoot(value: Boolean) = connection(disconnectRuntime = false) {
+    private suspend fun saveRootPreference(value: Boolean) {
         withContext(Dispatchers.IO) {
             check(releasePreferences.edit().putBoolean("prefer-root", value).commit()) { "无法保存 root 设置" }
         }
         mutable.update { it.copy(preferRoot = value) }
-        if (state.value.selected != null) restartSelectedService()
-        else mutable.update { it.copy(status = "已保存运行权限设置", output = if (value) "下次 ADB 部署时自动检测 root" else "下次 ADB 部署时使用 shell 权限") }
     }
-    private suspend fun applyRuntime() {
-        val session = selectedAdb()
-        val port = state.value.history.find { it.id == state.value.selected }?.runtimePort ?: 9876
-        attach(session, state.value.history.find { it.id == state.value.selected }?.method ?: ConnectionMethod.TCP, port, RuntimeReleaseRepository.githubManifest().toString())
+
+    fun setPreferRoot(value: Boolean) {
+        val current = state.value
+        if (current.busy || current.savingRootPreference) return
+        val target = current.history.firstOrNull { it.id == current.selected }
+        val session = runtimeSession.value
+        if (current.connected && session != null && target?.hasAdbManagementEndpoint == true) {
+            mutable.update { it.copy(rootPreferenceFeedback = "") }
+            connection(disconnectRuntime = false) {
+                try {
+                    saveRootPreference(value)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    mutable.update { it.copy(rootPreferenceFeedback = error.message ?: "无法保存运行权限设置") }
+                    throw error
+                }
+                if (runtimeSession.value != session) {
+                    mutable.update { it.copy(rootPreferenceFeedback = "已保存，将在下次通过 ADB 部署时应用") }
+                    return@connection
+                }
+                try {
+                    restartSelectedService()
+                    mutable.update { it.copy(rootPreferenceFeedback = "已保存 · ${runtimePermissionResult(value, it.runtimeUid)}") }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    val reason = error.message ?: "无法重启目标服务"
+                    mutable.update { it.copy(rootPreferenceFeedback = "设置已保存，未能更新目标服务：$reason") }
+                    throw error
+                }
+            }
+            return
+        }
+        mutable.update { it.copy(savingRootPreference = true, rootPreferenceFeedback = "正在保存运行权限设置…") }
+        viewModelScope.launch {
+            val feedback = try {
+                saveRootPreference(value)
+                "已保存，将在下次通过 ADB 部署时应用"
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                error.message ?: "无法保存运行权限设置"
+            }
+            mutable.update { it.copy(savingRootPreference = false, rootPreferenceFeedback = feedback) }
+        }
     }
-    fun updateRuntime() = connection(disconnectRuntime = false) { applyRuntime() }
+    internal fun checkOnlineRuntimeRelease() {
+        if (onlineReleaseState.value.checking || state.value.busy) return
+        onlineReleaseState.value = OnlineRuntimeReleaseState(checking = true)
+        onlineReleaseCheck = viewModelScope.launch {
+            try {
+                val release = kotlinx.coroutines.withTimeoutOrNull(75_000) { installer.checkOnlineRelease() }
+                onlineReleaseState.value = OnlineRuntimeReleaseState(
+                    message = release?.let { "在线版本 ${it.first.version} · 发布签名已验证" } ?: "在线版本检查超时",
+                    verified = release,
+                )
+            } catch (cancelled: CancellationException) {
+                onlineReleaseState.value = OnlineRuntimeReleaseState(message = "已取消在线版本检查")
+                throw cancelled
+            } catch (error: Exception) {
+                onlineReleaseState.value = OnlineRuntimeReleaseState(message = error.message ?: "在线版本检查失败")
+            }
+        }
+    }
+
+    internal fun cancelOnlineRuntimeReleaseCheck() { onlineReleaseCheck?.cancel() }
+
+    internal fun deployCheckedRuntimeRelease() {
+        onlineReleaseState.value.verified?.let(::deployRuntime)
+    }
+
+    internal fun deployRuntime(onlineRelease: Pair<RuntimeRelease, SignedRuntimeManifest>? = null) {
+        if (onlineReleaseState.value.checking || state.value.busy) return
+        val record = state.value.history.firstOrNull { it.id == state.value.selected } ?: return
+        connection(disconnectRuntime = false) {
+            check(state.value.selected == record.id) { "目标设备已改变，请重新选择" }
+            val session = selectedAdb()
+            check(state.value.selected == record.id) { "目标设备已改变，请重新选择" }
+            attach(session, record.method, record.runtimePort ?: 9876, onlineRelease,
+                expectedDeviceId = record.id.takeUnless { it.startsWith("adb:") }, clearOnline = onlineRelease == null)
+        }
+    }
+
     private suspend fun restartSelectedService() {
         val operation = currentCoroutineContext()
         val session = selectedAdb()
@@ -892,18 +1221,22 @@ class RemoteViewModel @JvmOverloads constructor(application: Application, privat
         deploymentLocks.getOrPut(session.host) { Mutex() }.withLock {
             operation.ensureActive()
             val record = state.value.history.find { it.id == state.value.selected } ?: error("请先选择目标设备")
-            installer.install(session.client, runtimePort = record.runtimePort ?: 9876, preferRoot = state.value.preferRoot) { message ->
+            val deviceId = record.id.takeUnless { it.startsWith("adb:") }
+            val release = installer.install(session.client, runtimePort = record.runtimePort ?: 9876,
+                preferRoot = state.value.preferRoot, savedOnlineRelease = installer.savedRelease(record.id),
+            ) { message ->
                 if (operation.isActive) mutable.update { it.copy(status = message) }
             }
             val port = installer.restart(session.client, record.runtimePort ?: 9876, state.value.preferRoot)
-            attachRuntime(session.host, port, record.method, session.port, session.guid, record.name)
+            attachRuntime(session.host, port, record.method, session.port, session.guid, record.name,
+                expectedRelease = release, expectedDeviceId = deviceId)
         }
     }
     fun restartService() = connection { restartSelectedService() }
     fun stopService() = connection(disconnectRuntime = false) {
+        val session = selectedAdb()
         automaticReconnectEnabled = false
         automaticConnection.stop()
-        val session = selectedAdb()
         connectionStage(ConnectionStage.WAIT)
         deploymentLocks.getOrPut(session.host) { Mutex() }.withLock {
             val result = installer.stop(session.client, state.value.preferRoot)
@@ -917,13 +1250,15 @@ class RemoteViewModel @JvmOverloads constructor(application: Application, privat
         retireConnection()
         ascrcpyPreview.stop(); tvInput.cancel(); quickRoutines.cancel(); releaseHardwareKeys()
         runtime.disconnect(); adb?.close(); adb = null
-        mutable.update { it.copy(status = "已断开", runtimeUid = null, busy = false, reconnecting = false, connectingDevice = null, qr = null) }
+        mutable.update { it.copy(status = "已断开", runtimeUid = null, busy = false, reconnecting = false, checkingAdb = false, connectingDevice = null, qr = null) }
     }
 
     override fun onCleared() {
         voice.stop()
+        appCatalog.close(); catalogDelivery.close()
         mouse.stop()
         automaticConnection.stop()
+        screenPreview.clear()
         ascrcpyPreview.stop()
         discovery.close(); batchTransfers.close(); transfers.close(); filePreviews.close(); textFiles.close(); runtime.close(); profiles.close(); adb?.close()
         super.onCleared()

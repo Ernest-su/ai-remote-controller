@@ -77,6 +77,8 @@ fun highlightedFileText(text: String, keyword: androidx.compose.ui.graphics.Colo
     }
 }
 
+const val FILE_TEXT_EDITOR_TITLE = "文本查看与编辑"
+
 /** A child page of the file browser. Only confirmation prompts use dialogs. */
 @Composable
 fun FileTextEditor(state: FileTextState, transfer: FileTransferState, available: Boolean, onEdit: (String) -> Unit,
@@ -91,7 +93,7 @@ fun FileTextEditor(state: FileTextState, transfer: FileTransferState, available:
     fun close() { if (state.dirty || state.saving) discard = true else onClose() }
     FileTextBackHandler(::close)
     LaunchedEffect(backRequest) { if (handledBack != backRequest) { handledBack = backRequest; close() } }
-    if (discard) AlertDialog(onDismissRequest = { discard = false }, title = { Text("关闭文本文件？") },
+    if (discard) ManagementAlertDialog(onDismissRequest = { discard = false }, title = { Text("关闭文本文件？") },
         text = { Text(if (state.saving) "保存尚未结束，关闭将取消后续保存并丢弃草稿；已经提交的文件不会撤销。" else "未保存的修改将丢失。") },
         confirmButton = { TextButton({ discard = false; onClose() }, Modifier.heightIn(min = 48.dp)) { Text("放弃并关闭", color = RemoteColors.Warning) } },
         dismissButton = { TextButton({ discard = false }, Modifier.heightIn(min = 48.dp)) { Text("继续编辑") } })
@@ -99,7 +101,7 @@ fun FileTextEditor(state: FileTextState, transfer: FileTransferState, available:
         if (showHeader) Surface(color = RemoteColors.Header) {
             Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(::close, Modifier.size(48.dp).testTag("file-text-editor-close")) { Icon(LibraryIcons.Back, "返回文件管理") }
-                Text("文本查看与编辑", style = MaterialTheme.typography.titleLarge)
+                Text(FILE_TEXT_EDITOR_TITLE, style = MaterialTheme.typography.titleLarge)
             }
         }
         Text("${fileRootTitle(state.root)}/${state.path} · ${state.encoding} · ${managementFileSize(state.sizeBytes)}",

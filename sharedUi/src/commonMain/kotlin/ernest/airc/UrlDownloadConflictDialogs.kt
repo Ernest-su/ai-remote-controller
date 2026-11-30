@@ -16,9 +16,11 @@ data class UrlDownloadConflictActions(val rename: (String) -> Unit, val overwrit
 @Composable
 internal fun UrlDownloadConflictDialogs(state: UrlDownloadState, available: Boolean, actions: UrlDownloadConflictActions?) {
     if (actions == null) return
+    FileTaskBackHandler(state.conflict != null, actions.dismiss)
+    FileTaskBackHandler(state.overwriteProposal != null) { actions.confirmOverwrite(false) }
     state.conflict?.let { conflict ->
         var name by rememberSaveable(state.noticeId, conflict) { mutableStateOf(conflict.suggestedName) }
-        AlertDialog(onDismissRequest = actions.dismiss, title = { Text("同名文件已存在") },
+        ManagementAlertDialog(onDismissRequest = actions.dismiss, title = { Text("同名文件已存在") },
             text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("${fileRootTitle(conflict.root)}/${conflict.path}")
                 Text(if (conflict.canOverwrite) "可使用新名称保留原文件，或确认后覆盖。" else "同名项是目录或符号链接，请使用新名称下载。")
@@ -35,7 +37,7 @@ internal fun UrlDownloadConflictDialogs(state: UrlDownloadState, available: Bool
             dismissButton = { TextButton(actions.dismiss, Modifier.heightIn(min = 48.dp)) { Text("取消") } })
     }
     state.overwriteProposal?.let { proposal ->
-        AlertDialog(onDismissRequest = { actions.confirmOverwrite(false) }, title = { Text("确认覆盖下载文件") },
+        ManagementAlertDialog(onDismissRequest = { actions.confirmOverwrite(false) }, title = { Text("确认覆盖下载文件") },
             text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("${fileRootTitle(proposal.root)}/${proposal.path}")
                 proposal.sizeBytes?.let { Text("原文件大小：${managementFileSize(it)}") }

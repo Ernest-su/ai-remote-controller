@@ -3,12 +3,16 @@ package ernest.airc
 import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
@@ -26,6 +30,39 @@ import java.util.concurrent.atomic.AtomicInteger
 /** Loopback fixtures: media decoding and lifecycle on the controller only. */
 class FilePreviewUiTest {
     @get:Rule val compose=createAndroidComposeRule<ComponentActivity>()
+
+    @Test fun sharedPlaybackSliderReportsSeekInMilliseconds() {
+        var requestedPosition: Long? = null
+        compose.setContent {
+            RemoteTheme {
+                FilePlaybackControls(
+                    video = false, ready = true, playing = false,
+                    positionMillis = 5_000, durationMillis = 120_000, error = null,
+                    onTogglePlay = {}, onStop = {}, onSeek = { requestedPosition = it },
+                )
+            }
+        }
+        compose.onNodeWithTag("file-player-seek").performSemanticsAction(SemanticsActions.SetProgress) {
+            assertTrue(it(0.5f))
+        }
+        compose.runOnIdle { assertEquals(60_000L, requestedPosition) }
+    }
+
+    @Test fun sharedThumbnailReloadsWhenCacheChanges() {
+        var cache by mutableStateOf(1)
+        compose.setContent {
+            RemoteTheme {
+                FileEntryThumbnail(
+                    TargetFileEntry("notes.txt", "file", 12), Modifier.size(160.dp),
+                    cache, "notes.txt", available = true, cached = { null },
+                ) { _, _ -> FileThumbnailContent(text = "预览 $cache") }
+            }
+        }
+        compose.onNodeWithText("预览 1").assertExists()
+        compose.runOnIdle { cache = 2 }
+        compose.onNodeWithText("预览 2").assertExists()
+        compose.onNodeWithText("预览 1").assertDoesNotExist()
+    }
 
     @Test fun sampledImagesKeepOriginalPixelsAndBoundDecodedSize() {
         val bitmap=Bitmap.createBitmap(1024,768,Bitmap.Config.ARGB_8888)

@@ -18,6 +18,38 @@ import org.junit.Test
 import java.util.concurrent.TimeUnit
 
 class RuntimeConnectionTest {
+    @Test fun reconnectAcceptsOnlyTheSavedOnlineOrBundledDigest() = runBlocking {
+        val bundled = RuntimeRelease("0.1.3", 1, listOf(RuntimeAsset("x86_64", "runtime", "a".repeat(64), 1)))
+        val online = bundled.copy(assets = listOf(RuntimeAsset("x86_64", "runtime", "b".repeat(64), 1)))
+        MockWebServer().use { server ->
+            for (digest in listOf(online.assets.single().sha256, "c".repeat(64))) {
+                server.enqueue(MockResponse().setBody("""{"version":"0.1.3","protocol":1,"deviceId":"saved","binarySha256":"$digest","tools":[]}"""))
+                if (digest == online.assets.single().sha256) server.enqueue(MockResponse().withWebSocketUpgrade(object : WebSocketListener() {}))
+            }
+            val runtime = RuntimeConnection()
+            try {
+                val connected = runtime.connect(server.hostName, server.port, bundled, "saved", online)
+                assertEquals(online.assets.single().sha256, connected.binarySha256)
+                val failure = runCatching { runtime.connect(server.hostName, server.port, bundled, "saved", online) }.exceptionOrNull()
+                assertTrue(failure is RuntimeAlignmentRequired)
+                assertEquals(3, server.requestCount)
+            } finally {
+                runtime.close()
+            }
+        }
+    }
+    @Test fun replacedDeviceIsRejectedBeforeOpeningWebSocket() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setBody("""{"version":"fixture","protocol":1,"deviceId":"replacement","tools":[]}"""))
+            val runtime = RuntimeConnection()
+            val failure = runCatching {
+                runtime.connect(server.hostName, server.port, expectedDeviceId = "saved")
+            }.exceptionOrNull()
+            assertTrue(failure is RuntimeDeviceChanged)
+            assertEquals(1, server.requestCount)
+            assertEquals("/status", server.takeRequest().path)
+        }
+    }
     @Test fun capturedToolWriterRejectsReconnectBeforeSendingToNewTarget()=runBlocking {
         val old=MockWebServer();val next=MockWebServer();val runtime=RuntimeConnection()
         val received=CopyOnWriteArrayList<String>()

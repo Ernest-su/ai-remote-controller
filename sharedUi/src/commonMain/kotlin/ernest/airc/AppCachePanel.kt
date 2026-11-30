@@ -9,7 +9,7 @@ import androidx.compose.ui.unit.dp
 
 @Composable
 fun AppCachePanel(state:AppCacheState,available:Boolean,onConfirm:(Boolean)->Unit) {
-    state.proposal?.let { proposal -> AlertDialog(onDismissRequest={onConfirm(false)},title={Text("确认仅清理应用缓存")},
+    state.proposal?.let { proposal -> ManagementAlertDialog(onDismissRequest={onConfirm(false)},title={Text("确认仅清理应用缓存")},
         text={Column(Modifier.verticalScroll(rememberScrollState())) { Text(proposal.app.packageName);Text("版本 ${proposal.app.versionName ?: proposal.app.versionCode} · 用户 ${proposal.app.userId}")
             Text("使用系统仅缓存接口；缓存可能包含离线下载，清理后需重新下载或生成。不会请求删除应用数据，不保证释放指定空间。提交后不能取消。") }},
         confirmButton={TextButton({onConfirm(true)},enabled=available,modifier=Modifier.heightIn(min=48.dp)){Text("确认清理缓存", color=RemoteColors.Warning)}},

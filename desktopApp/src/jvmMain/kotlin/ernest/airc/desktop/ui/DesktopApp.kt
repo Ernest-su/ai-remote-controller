@@ -3,9 +3,7 @@ package ernest.airc.desktop
 import ernest.airc.*
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -14,18 +12,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
 
-class DesktopNavigation {
-    var page by mutableStateOf(RemotePage.REMOTE)
-    private var origin by mutableStateOf(RemotePage.REMOTE)
-    fun navigate(next: RemotePage) { if (next == page) return; if (next == RemotePage.DEVICES) origin = page; page = next }
-    fun back() { page = page.backDestination(origin) }
-}
+typealias DesktopNavigation = RemoteNavigationState
 
 private val features = listOf(
     RemotePage.SCHEDULES to "ic_clock", RemotePage.APPS to "ic_apps", RemotePage.TEXT to "ic_text", RemotePage.MODEL to "ic_model",
@@ -82,10 +75,15 @@ fun DesktopApp(controller: DesktopController, navigation: DesktopNavigation = re
                                 GamepadTypeSelector(gamepad, controller.virtualGamepad::selectType)
                             }
                         }
-                        TextButton({ navigation.navigate(RemotePage.DEVICES) }, modifier = Modifier.heightIn(min = 48.dp).testTag("device-status")) {
-                            Box(Modifier.size(7.dp).background(if (state.connected) RemoteColors.Brand else RemoteColors.Disabled, CircleShape))
-                            Spacer(Modifier.width(6.dp))
-                            Text(if (state.connected) "已连接" else "未连接", color = RemoteColors.Text)
+                        if (navigation.page in remoteTypePages) {
+                            IconButton({ navigation.navigate(RemotePage.REMOTE_TYPES) }, Modifier.size(48.dp).testTag("open-remote-types")) {
+                                Box(Modifier.size(24.dp).semantics { contentDescription = "切换遥控器类型" }) {
+                                    RemoteCommonFeatureIcon(RemotePage.REMOTE)
+                                }
+                            }
+                        }
+                        RemoteConnectionBadge(state.connected, false, state.name) {
+                            navigation.navigate(RemotePage.DEVICES)
                         }
                     }
                 }
@@ -93,16 +91,23 @@ fun DesktopApp(controller: DesktopController, navigation: DesktopNavigation = re
                     pages.SaveableStateProvider(navigation.page.name) {
                         when (navigation.page) {
                             RemotePage.REMOTE -> DesktopRemoteScreen(state, controller) { navigation.navigate(RemotePage.RESULTS) }
-                            RemotePage.MENU, RemotePage.REMOTE_TYPES, RemotePage.MOUSE -> DesktopMenu(navigation)
+                            RemotePage.APP_CATALOG, RemotePage.MENU -> DesktopMenu(navigation)
+                            RemotePage.REMOTE_TYPES -> RemoteTypePicker(
+                                remoteTypePages.toList(),
+                                navigation.selectedRemoteType, navigation::navigate,
+                            ) { RemoteCommonFeatureIcon(it) }
                             RemotePage.DEVICES -> DesktopDevices(state, controller)
                             RemotePage.APPS -> DesktopApplications(state, controller) { name -> appDetailsPackage = name; navigation.navigate(RemotePage.APP_DETAILS) }
                             RemotePage.APP_DETAILS -> DesktopApplicationDetails(appDetailsPackage, state, controller) { navigation.navigate(RemotePage.APPS) }
                             RemotePage.TEXT -> DesktopTextCommands(state, controller)
-                            RemotePage.MODEL -> ModelProfileEditor(controller.profiles, state.connected && !state.busy, state.modelConfigured, controller::syncProfile, controller::clearTargetModel)
+                            RemotePage.MODEL -> ModelProfileEditor(
+                                controller.profiles, state.connected, state.modelConfigured,
+                                controller::syncProfile, controller::clearTargetModel, targetBusy = state.busy,
+                            )
                             RemotePage.SERVICE -> DesktopServices(state, controller)
                             RemotePage.PERMISSIONS -> DesktopPermissions(state, controller)
                             RemotePage.DEVICE_INFO -> DesktopDeviceInfo(state, controller)
-                            RemotePage.RESULTS -> PageContent(Modifier.testTag("results-page")) { ResultPanel(state.output) }
+                            RemotePage.RESULTS -> RemoteResultsPage(state.output)
                             RemotePage.HELP -> DesktopHelp()
                             RemotePage.ABOUT -> {
                                 val version = remember { checkNotNull(DesktopNavigation::class.java.getResourceAsStream("/airc-version.txt")).bufferedReader().use { it.readText() } }
@@ -110,6 +115,10 @@ fun DesktopApp(controller: DesktopController, navigation: DesktopNavigation = re
                                 ProjectAbout(version) { uri.openUri(ProjectLinks.DOCUMENTATION) }
                             }
                             RemotePage.SETTINGS -> AppearanceSettings(themeMode, onThemeChange)
+                            RemotePage.MOUSE -> DragMousePage(
+                                controller.mouse, state.connected, mouseAvailable(state.connected, state.tools),
+                                state.deviceId, androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused,
+                            )
                             RemotePage.TOUCHPAD -> DesktopTouchpad(state, controller)
                             RemotePage.GAMEPAD -> DesktopGamepad(state, controller)
                             RemotePage.KEYPAD -> DesktopKeypad(state, controller)
@@ -131,25 +140,11 @@ fun DesktopApp(controller: DesktopController, navigation: DesktopNavigation = re
 }
 
 @Composable
-private fun DesktopMenu(navigation: DesktopNavigation) = PageContent(Modifier.testTag("feature-menu")) {
-    Text("更多功能", style = MaterialTheme.typography.titleMedium)
-    Surface(shape = MaterialTheme.shapes.small, color = RemoteColors.Surface) {
-        Column {
-            features.chunked(3).forEachIndexed { index, row ->
-                if (index > 0) HorizontalDivider(color = RemoteColors.Divider, thickness = 0.5.dp)
-                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
-                    row.forEachIndexed { column, (page, icon) ->
-                        if (column > 0) Box(Modifier.width(0.5.dp).fillMaxHeight().background(RemoteColors.Divider))
-                        Column(Modifier.weight(1f).fillMaxHeight().heightIn(min = 104.dp).testTag("feature-${page.name.lowercase()}")
-                            .clickable(role = Role.Button) { navigation.navigate(page) }.padding(horizontal = 8.dp, vertical = 20.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Icon(painterResource("drawable/$icon.xml"), null, Modifier.size(28.dp), tint = RemoteColors.Action)
-                            Text(page.title, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
-                        }
-                    }
-                    repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
-                }
-            }
+private fun DesktopMenu(navigation: DesktopNavigation) {
+    RemoteFeatureMenu(features.map { it.first }, navigation::navigate) { page ->
+        RemoteCommonFeatureIcon(page) {
+            val icon = features.first { it.first == page }.second
+            Icon(painterResource("drawable/$icon.xml"), null, Modifier.fillMaxSize())
         }
     }
 }

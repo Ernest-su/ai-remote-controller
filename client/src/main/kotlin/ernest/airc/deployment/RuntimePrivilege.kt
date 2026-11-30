@@ -28,10 +28,47 @@ data class RuntimePrivilege(val manager: Mode, val useRoot: Boolean, val suStyle
             ""
         }
         suspend fun detect(preferRoot: Boolean, directory: String, shell: suspend (String) -> String): RuntimePrivilege {
-            require(directory.matches(Regex("/[a-zA-Z0-9_./-]+")) && directory.trim('/').isNotEmpty() && directory.split('/').none { it == ".." || it == "." })
-            val uid = shell("id -u").trim()
-            check(uid == "0" || uid == "2000") { "目标 ADB 用户不是 root 或 shell：$uid" }
+            validateDirectory(directory)
+            val uid = readUid(shell)
             val previousRoot = shell("if [ -e $directory/.root-mode ] || { [ -d $directory/state ] && [ ! -r $directory/state ]; }; then echo root; fi").trim() == "root"
+            return detectAccess(preferRoot, uid, previousRoot, shell)
+        }
+
+        /** Existing installations retain their identity unless the current operation explicitly changes it. */
+        suspend fun detectForDeployment(
+            directory: String,
+            newInstallPrefersRoot: Boolean,
+            requestedRoot: Boolean? = null,
+            shell: suspend (String) -> String,
+        ): RuntimePrivilege {
+            validateDirectory(directory)
+            val uid = readUid(shell)
+            val deployed = shell(
+                "if [ -e $directory/.root-mode ]; then echo root; " +
+                    "elif [ -d $directory/state ]; then " +
+                    "if [ ! -r $directory/state ] || [ \"\$(stat -c %u $directory/state 2>/dev/null)\" = 0 ]; " +
+                    "then echo root; else echo shell; fi; fi",
+            ).trim()
+            val preferRoot = requestedRoot ?: when (deployed) {
+                "root" -> true
+                "shell" -> false
+                else -> newInstallPrefersRoot
+            }
+            return detectAccess(preferRoot, uid, deployed == "root", shell)
+        }
+
+        private fun validateDirectory(directory: String) {
+            require(directory.matches(Regex("/[a-zA-Z0-9_./-]+")) && directory.trim('/').isNotEmpty() && directory.split('/').none { it == ".." || it == "." })
+        }
+
+        private suspend fun readUid(shell: suspend (String) -> String): String =
+            shell("id -u").trim().also { uid ->
+                check(uid == "0" || uid == "2000") { "目标 ADB 用户不是 root 或 shell：$uid" }
+            }
+
+        private suspend fun detectAccess(
+            preferRoot: Boolean, uid: String, previousRoot: Boolean, shell: suspend (String) -> String,
+        ): RuntimePrivilege {
             var style = SuStyle.COMMAND
             val mode = when {
                 uid == "0" -> Mode.ROOT_ADBD

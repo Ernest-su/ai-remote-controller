@@ -28,10 +28,12 @@ class ProjectWebActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val url = intent.getStringExtra("url")?.takeIf {
-            it == ProjectLinks.DOCUMENTATION
-        } ?: run { finish(); return }
-        val title = "项目文档"
+        val url = intent.getStringExtra("url").orEmpty()
+        val title = when (url) {
+            ProjectLinks.DOCUMENTATION -> "项目文档"
+            RuntimeReleaseSource.GITHUB_REPOSITORY -> "GitHub 在线版本"
+            else -> { finish(); return }
+        }
         setContent {
             val stored = getSharedPreferences("appearance", MODE_PRIVATE).getString("theme", null)
             val dark = ThemeMode.fromStored(stored).isDark(isSystemInDarkTheme())

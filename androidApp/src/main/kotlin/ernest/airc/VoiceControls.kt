@@ -9,9 +9,7 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -123,24 +121,13 @@ internal fun RemoteCommandInput(controller: AndroidVoiceController, connected: B
             if (voiceMode) {
                 VoiceControls(controller, connected, Modifier.weight(1f), showError = false)
             } else {
-                OutlinedTextField(draft, edit, Modifier.weight(1f).testTag("remote-command-input"),
-                    placeholder = { Text("输入指令", style = MaterialTheme.typography.bodyMedium) },
-                    minLines = 1, maxLines = 3, textStyle = MaterialTheme.typography.bodyMedium,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                    keyboardActions = KeyboardActions(onSend = { submit() }))
-                FilledIconButton(submit, enabled = connected && modelConfigured && !submitting && draft.isNotBlank(),
-                    modifier = Modifier.size(48.dp).testTag("remote-send-command"),
-                    colors = if (LocalMirrorOverlay.current) IconButtonDefaults.filledIconButtonColors(
-                        containerColor = RemoteColors.Surface, contentColor = RemoteColors.Text,
-                        disabledContainerColor = RemoteColors.Surface, disabledContentColor = RemoteColors.Disabled,
-                    ) else IconButtonDefaults.filledIconButtonColors()) {
-                    Icon(painterResource(R.drawable.ic_send), "发送文字指令", Modifier.size(24.dp))
+                RemoteTextInput(draft, edit, connected && modelConfigured && !submitting, submit, "输入指令") {
+                    MobileRemoteControlIcon("send", "发送文字指令")
                 }
             }
         }
         if (voiceMode) VoiceError(state.message)
-        else if (!modelConfigured) Text("文字指令需先配置模型", color = RemoteColors.Secondary,
-            style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("remote-model-required"))
+        else if (!modelConfigured) RemoteTextModelHint()
     }
 }
 

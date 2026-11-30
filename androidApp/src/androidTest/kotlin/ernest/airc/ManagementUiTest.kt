@@ -162,7 +162,7 @@ class ManagementUiTest {
         assertTrue(folder < movie)
         compose.onNodeWithText("Photos").performClick(); assertEquals("Photos", entered)
         compose.onNodeWithText("删除").assertDoesNotExist()
-        compose.onNodeWithTag("file-more-shortcut").assertDoesNotExist()
+        compose.onNodeWithTag("file-more-shortcut").assertExists()
         compose.onNodeWithTag("file-more-movie.mp4").performClick()
         assertEquals("", deleted)
         compose.onNodeWithText("删除").performClick(); assertEquals("movie.mp4", deleted)
@@ -247,6 +247,79 @@ class ManagementUiTest {
         compose.onNodeWithTag("app-row-example.app1").assertIsDisplayed()
     }
 
+    @Test fun layoutApplicationPickerRestoresOnlyForTheSameDevice() {
+        var device by mutableStateOf("first")
+        var visible by mutableStateOf(true)
+        compose.setContent {
+            val pages = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+            RemoteTheme {
+                if (visible) pages.SaveableStateProvider("layout") {
+                    RemoteLayoutEditorPanel(
+                        device, device, RemoteLayout(), emptyList(), false, false, null, {},
+                        saveLayout = { error("Unexpected layout update") }, close = {},
+                    )
+                }
+            }
+        }
+        compose.onNodeWithText("添加应用快捷键").performScrollTo().performClick()
+        compose.onNodeWithText("选择应用").assertIsDisplayed()
+        compose.runOnIdle { visible = false }
+        compose.onNodeWithText("选择应用").assertDoesNotExist()
+        compose.runOnIdle { visible = true }
+        compose.onNodeWithText("选择应用").assertIsDisplayed()
+        compose.runOnIdle { visible = false }
+        compose.onNodeWithText("选择应用").assertDoesNotExist()
+        compose.runOnIdle { device = "second"; visible = true }
+        compose.onNodeWithText("选择应用").assertDoesNotExist()
+        compose.onNodeWithText("添加应用快捷键").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test fun replacementChoiceDoesNotFollowTheSameApkToAnotherConnection() {
+        val session = mutableStateOf("first")
+        val restoration = StateRestorationTester(compose)
+        val choices = mutableListOf<Boolean>()
+        restoration.setContent {
+            RemoteTheme {
+                Column(Modifier.safeDrawingPadding()) {
+                    CatalogInstallPreparation("same-apk", true, false, connectionKey = session.value) {
+                        choices += it
+                    }
+                }
+            }
+        }
+        val replace = compose.onNode(hasText("允许覆盖安装现有应用") and hasClickAction())
+        replace.performClick().assertIsOn()
+        restoration.emulateSavedInstanceStateRestore()
+        replace.assertIsOn()
+        compose.runOnIdle { session.value = "second" }
+        replace.assertIsOff()
+        compose.onNodeWithTag("catalog-install").performClick()
+        compose.runOnIdle { assertEquals(listOf(false), choices) }
+    }
+
+    @Test fun applicationListLoadsWhenTheConnectedSessionChanges() {
+        var session by mutableStateOf("first")
+        var calls = 0
+        var error by mutableStateOf<String?>(null)
+        compose.setContent {
+            RemoteTheme {
+                ApplicationsPanel(emptyList(), true, false, error, "", { calls++ }, {}, session = session)
+            }
+        }
+        compose.onNodeWithTag("apps-search").performTextInput("sample")
+        compose.runOnIdle {
+            assertEquals(1, calls)
+            session = "second"
+        }
+        compose.onNodeWithTag("apps-search").assertTextContains("sample")
+        compose.runOnIdle {
+            assertEquals(2, calls)
+            error = "fixture error"
+        }
+        compose.onNodeWithText("fixture error").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(2, calls) }
+    }
+
     @Test fun appMenusRespectSystemBoundaryAndOfflineState() {
         var removed = ""; var launched = ""
         val connected = mutableStateOf(true)
@@ -271,7 +344,7 @@ class ManagementUiTest {
     @Test fun closeToolsRetainsTransferDraftAndTaskEntry() {
         val restoration = StateRestorationTester(compose)
         restoration.setContent { RemoteTheme {
-            FileBrowserPanel(FileBrowserState(loaded = true), true, {}, {}, {}, {}, {}, operationMessage = "文件已下载，可保存到本机", transfer = {
+            FileBrowserPanel(FileBrowserState(loaded = true), true, {}, {}, {}, {}, {}, taskFeedbacks = listOf(fileTaskFeedback("download", "文件已下载，可保存到本机", "fixture")), transfer = {
                 FileTransferPanel(FileTransferState(sourceName = "source.txt"), "downloads", "", true, {}, {}, {}, {})
             })
         } }

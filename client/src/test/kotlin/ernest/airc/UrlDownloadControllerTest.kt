@@ -30,6 +30,34 @@ class UrlDownloadControllerTest {
         } finally { scope.cancel() }
     }
 
+    @Test fun reconnectKeepsUnsubmittedAddressButDropsTargetMetadataAndDestination() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val controller = UrlDownloadController(scope) { tool, _ ->
+            if (tool == "files.url_info") """{"name":"old-target.bin","sizeBytes":123}""" else task()
+        }
+        try {
+            controller.editUrl("https://example.org/file.bin")
+            controller.directory("inbox", "old-folder")
+            controller.inspect(true)
+            withTimeout(2000) { controller.state.first { it.infoReady } }
+            assertEquals("old-target.bin", controller.state.value.name)
+
+            controller.clear(keepUnsubmittedDraft = true)
+            assertEquals(UrlDownloadState(url = "https://example.org/file.bin", name = "file.bin"), controller.state.value)
+
+            controller.editName("manual.bin")
+            controller.clear(keepUnsubmittedDraft = true)
+            assertEquals("manual.bin", controller.state.value.name)
+            controller.editName("file.bin")
+            controller.start(true)
+            assertEquals("completed", controller.state.value.phase)
+            controller.clear(keepUnsubmittedDraft = true)
+            assertEquals(UrlDownloadState(), controller.state.value)
+        } finally {
+            scope.cancel()
+        }
+    }
+
     @Test fun unknownLengthCanBeCancelledAndCleanupBlocksDuplicateSubmissions() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         val cleanup = CompletableDeferred<Unit>()

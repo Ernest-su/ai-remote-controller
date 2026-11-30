@@ -30,9 +30,11 @@ fun AppInstallationPanel(state: AppInstallationState, apk: TargetApkInfo?, avail
         ActionButton("准备安装整组 APK",available && !state.busy && validationError==null) { onPrepareSet(replacement) }
     }
     }
+    FileTaskBackHandler(state.proposal != null) { onConfirm(false) }
     state.proposal?.let { proposal ->
-        AlertDialog(onDismissRequest = { onConfirm(false) }, title = { Text(if (proposal.update) "确认覆盖安装" else "确认安装 APK") },
-            text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        ManagementAlertDialog(onDismissRequest = { onConfirm(false) }, title = { Text(if (proposal.update) "确认覆盖安装" else "确认安装 APK") },
+            text = { Column(Modifier.heightIn(max = RemoteDimensions.ApkConfirmationBodyHeight).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 InfoRow("包名", proposal.apk.packageName)
                 InfoRow("待安装版本", "${proposal.apk.versionName ?: "未读取名称"} (${proposal.apk.versionCode})")
                 proposal.currentApp?.let { InfoRow("已有版本", "${it.versionName ?: it.versionCode} (${it.versionCode})") }

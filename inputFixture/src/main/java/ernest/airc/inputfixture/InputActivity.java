@@ -16,8 +16,10 @@ import org.json.JSONObject;
 public final class InputActivity extends Activity {
     private File journal;
     private int count;
+    private boolean recordTouch;
     public void onCreate(Bundle saved) {
         super.onCreate(saved);
+        recordTouch = getIntent().getBooleanExtra("recordTouch", false);
         getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         journal=new File(getFilesDir(),"events.jsonl");
         try(FileOutputStream out=new FileOutputStream(journal,false)) {} catch(Exception error) { throw new IllegalStateException(error); }
@@ -43,7 +45,21 @@ public final class InputActivity extends Activity {
         return true;
     }
     public boolean dispatchGenericMotionEvent(MotionEvent event) { return recordMouse(event) || super.dispatchGenericMotionEvent(event); }
-    public boolean dispatchTouchEvent(MotionEvent event) { return recordMouse(event) || super.dispatchTouchEvent(event); }
+    public boolean dispatchTouchEvent(MotionEvent event) {
+        if (recordMouse(event)) return true;
+        if (!recordTouch || journal == null || !event.isFromSource(InputDevice.SOURCE_TOUCHSCREEN)) {
+            return super.dispatchTouchEvent(event);
+        }
+        if (count++ >= 2048) throw new IllegalStateException("input fixture event limit exceeded");
+        try (FileOutputStream out = new FileOutputStream(journal, true)) {
+            JSONObject data = new JSONObject().put("kind", "touch").put("action", event.getActionMasked())
+                .put("x", event.getX()).put("y", event.getY()).put("pointers", event.getPointerCount());
+            out.write((data.toString() + "\n").getBytes(StandardCharsets.UTF_8));
+        } catch (Exception error) {
+            throw new IllegalStateException(error);
+        }
+        return true;
+    }
     public boolean dispatchKeyEvent(KeyEvent event) {
         if(journal==null) return super.dispatchKeyEvent(event);
         if(count++>=2048) throw new IllegalStateException("input fixture event limit exceeded");

@@ -2,6 +2,9 @@ package ernest.airc
 
 import kotlinx.serialization.Serializable
 
+fun filePreviewSupported(tools: Collection<String>): Boolean =
+    "files.preview" in tools && "files.preview_close" in tools
+
 enum class FilePreviewKind { IMAGE, VIDEO, AUDIO, TEXT }
 
 fun filePreviewKind(entry: TargetFileEntry): FilePreviewKind? {
@@ -19,3 +22,9 @@ fun filePreviewKind(entry: TargetFileEntry): FilePreviewKind? {
 
 @Serializable
 data class FilePreviewResource(val id: String, val root: String, val path: String, val sizeBytes: Long, val dataPath: String)
+
+fun FilePreviewResource.hasValidDataPath(): Boolean =
+    id.matches(Regex("[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}")) && dataPath == "/media/$id"
+
+fun FilePreviewResource.matchesTarget(expectedRoot: String, expectedPath: String): Boolean =
+    root == expectedRoot && path == expectedPath && sizeBytes in 0..1024L * 1024 * 1024 * 1024

@@ -25,6 +25,9 @@ class AppDetailsUiTest {
             AppPermission("android.permission.SYSTEM_ALERT_WINDOW", "悬浮窗", false, false, false, "特殊访问仅供查看"),
             AppPermission("android.permission.CAMERA", "相机", false, true, true)))
         val server = MockWebServer()
+        val delayProposal = java.util.concurrent.atomic.AtomicBoolean()
+        val proposalRequests = java.util.concurrent.atomic.AtomicInteger()
+        val detailRequests = java.util.concurrent.atomic.AtomicInteger()
         server.dispatcher = object : okhttp3.mockwebserver.Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse = when (request.path) {
                 "/status" -> MockResponse().setBody(alignedRuntimeStatusFixture("""{"version":"fixture","protocol":1,"deviceId":"app-details-fixture","tools":["apps.list","apps.control_info","apps.prepare_control","apps.clear_cache","apps.uninstall"]}"""))
@@ -33,8 +36,13 @@ class AppDetailsUiTest {
                         val message = Json.parseToJsonElement(text).jsonObject
                         val result = when (message["tool"]?.jsonPrimitive?.content) {
                             "apps.list" -> """{"apps":[{"package":"fixture.app","label":"测试应用","system":false}]}"""
-                            "apps.control_info" -> Json.encodeToString(AppControlDetails(app, snapshot))
+                            "apps.control_info" -> {
+                                detailRequests.incrementAndGet()
+                                Json.encodeToString(AppControlDetails(app, snapshot))
+                            }
                             "apps.prepare_control" -> {
+                                proposalRequests.incrementAndGet()
+                                if (delayProposal.get()) return
                                 val args = message.getValue("arguments").jsonObject
                                 Json.encodeToString(AppControlProposal("proposal", "app_control", app, args.getValue("action").jsonPrimitive.content,
                                     args["permission"]?.jsonPrimitive?.content, true, false, snapshot))
@@ -85,6 +93,25 @@ class AppDetailsUiTest {
             compose.waitUntil(10_000) { !model.appControl.state.value.busy }
             compose.onNodeWithTag("app-permission-android.permission.CAMERA").assertIsOff()
             compose.onNodeWithTag("app-permission-android.permission.SYSTEM_ALERT_WINDOW").assertDoesNotExist()
+            delayProposal.set(true)
+            compose.onNodeWithTag("app-permission-android.permission.CAMERA").performClick()
+            compose.waitUntil(5_000) { proposalRequests.get() == 2 && model.appControl.state.value.busy }
+            compose.onNodeWithTag("navigate-back").performClick()
+            compose.waitUntil(5_000) { !model.appControl.state.value.busy }
+            compose.onNodeWithText("测试应用").performScrollTo().performClick()
+            compose.waitUntil(5_000) { !model.appControl.state.value.busy }
+            compose.onNodeWithTag("app-control-confirm").assertDoesNotExist()
+            val previousSession = checkNotNull(model.runtimeSession.value)
+            val previousDetailRequests = detailRequests.get()
+            compose.runOnUiThread {
+                model.discovered(DiscoveredService("App fixture", "127.0.0.1", server.port, mapOf("id" to previousSession.deviceId)))
+            }
+            compose.waitUntil(10_000) {
+                val current = model.runtimeSession.value
+                current != null && current.deviceId == previousSession.deviceId && current != previousSession &&
+                    detailRequests.get() > previousDetailRequests && model.appControl.state.value.details != null
+            }
+            compose.onNodeWithTag("app-details-page").assertIsDisplayed()
             compose.runOnUiThread { model.disconnect() }
             compose.waitUntil(10_000) { !model.state.value.connected }
             compose.onNodeWithText("刷新应用详情").performScrollTo().assertIsNotEnabled()

@@ -2,42 +2,31 @@ package ernest.airc
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.*
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import androidx.lifecycle.repeatOnLifecycle
 
 @Composable
 internal fun RemoteApp(model: RemoteViewModel, themeMode: ThemeMode = ThemeMode.SYSTEM, onThemeChange: (ThemeMode) -> Unit = {}) {
     val state by model.state.collectAsState()
+    val screenshot by model.screenshots.state.collectAsState()
+    val decodedScreenshot = rememberScreenshotImage(screenshot.png) { decodePreviewBitmap(it, 2048) }
     val textDocumentOpen by remember(model) { model.textFiles.state.map { it.open }.distinctUntilChanged() }.collectAsState(false)
     var textBackRequest by rememberSaveable { mutableIntStateOf(0) }
     val gamepad by model.virtualGamepad.state.collectAsState()
@@ -45,7 +34,8 @@ internal fun RemoteApp(model: RemoteViewModel, themeMode: ThemeMode = ThemeMode.
     val shared by model.incomingShare.collectAsState()
     var shareOpen by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(shared?.id) { if (shared != null) shareOpen = true }
-    var sharedDownload by rememberSaveable { mutableStateOf(false) }
+    var sharedFileForm by rememberSaveable { mutableStateOf<String?>(null) }
+    var quickMenuOpen by remember { mutableStateOf(false) }
     var routinesOpen by rememberSaveable { mutableStateOf(false) }
     if (routinesOpen) QuickRoutinesPanel(state, model) { routinesOpen = false }
     var focusInputRequested by remember { mutableStateOf(false) }
@@ -60,10 +50,8 @@ internal fun RemoteApp(model: RemoteViewModel, themeMode: ThemeMode = ThemeMode.
     val launcherDraft by model.launcherDraft.collectAsState()
     launcherDraft?.let { LauncherShortcutNameDialog(it, model::confirmLauncher, model::dismissLauncher) }
     var appDetailsPackage by rememberSaveable { mutableStateOf("") }
-    var pageName by rememberSaveable { mutableStateOf(RemotePage.REMOTE.name) }
-    var deviceOriginName by rememberSaveable { mutableStateOf(RemotePage.REMOTE.name) }
-    val page = RemotePage.valueOf(pageName)
-    val deviceOrigin = RemotePage.valueOf(deviceOriginName)
+    val navigation = rememberRemoteNavigationState()
+    val page = navigation.page
     val pages = rememberSaveableStateHolder()
     val snackbar = remember { SnackbarHostState() }
     var lastGamepadError by rememberSaveable { mutableStateOf(gamepad.error) }
@@ -86,29 +74,64 @@ internal fun RemoteApp(model: RemoteViewModel, themeMode: ThemeMode = ThemeMode.
         lastNoticeRevision = state.feedback.revision
         message?.let { snackbar.showSnackbar(it.take(240)) }
     }
-    var selectedTypeName by rememberSaveable { mutableStateOf(RemotePage.REMOTE.name) }
     var mirrorFullscreen by rememberSaveable { mutableStateOf(false) }
-    val isRemoteType = remoteTypes.any { it.page == page }
+    val screenshotSession by model.runtimeSession.collectAsState()
+    val screenshotScroll = key(screenshotSession?.deviceId, screenshotSession?.generation) { rememberScrollState() }
+    var pendingScreenshotScroll by key(screenshotSession?.deviceId, screenshotSession?.generation) {
+        rememberSaveable { mutableStateOf<Int?>(null) }
+    }
+    LaunchedEffect(page, screenshotScroll, pendingScreenshotScroll) {
+        val requested = pendingScreenshotScroll ?: return@LaunchedEffect
+        if (page != RemotePage.SCREENSHOT) return@LaunchedEffect
+        // The mirror can briefly make the page shorter while its surface reconnects.
+        val (_, scrolling) = snapshotFlow { screenshotScroll.maxValue to screenshotScroll.isScrollInProgress }
+            .first { (maximum, scrolling) -> scrolling || (maximum != Int.MAX_VALUE && maximum >= requested) }
+        if (!scrolling) screenshotScroll.scrollTo(requested)
+        pendingScreenshotScroll = null
+    }
+    val isRemoteType = page in remoteTypePages
     fun navigate(target: RemotePage) {
         if (target == page) return
-        // A fresh visit receives its own preview and floating-remote navigation state.
-        if (page == RemotePage.SCREENSHOT) { pages.removeState(RemotePage.SCREENSHOT.name); mirrorFullscreen = false }
-        if (target == RemotePage.DEVICES) deviceOriginName = page.name
-        if (remoteTypes.any { it.page == target }) selectedTypeName = target.name
-        model.hardwareRemoteActive(remoteTypes.any { it.page == target } || target == RemotePage.SCREENSHOT)
-        pageName = target.name
+        if (page == RemotePage.SCREENSHOT) {
+            if (target == RemotePage.DEVICES) {
+                pendingScreenshotScroll = screenshotScroll.value
+            } else {
+                pendingScreenshotScroll = null
+                screenshotScroll.dispatchRawDelta(-screenshotScroll.value.toFloat())
+                pages.removeState(RemotePage.SCREENSHOT.name)
+            }
+            mirrorFullscreen = false
+        }
+        model.hardwareRemoteActive(target in remoteTypePages || target == RemotePage.SCREENSHOT)
+        navigation.navigate(target)
     }
     if (shareOpen) shared?.let { share ->
-        ManagementDialog("分享至电视", "incoming-share-dialog", { shareOpen = false }) {
-            SharePanel(share, state, model,
-                { shareOpen = false; navigate(RemotePage.DEVICES) },
-                { shareOpen = false; sharedDownload = true },
-                { shareOpen = false; tvInput = true })
-            TextButton({ model.discardShare(); shareOpen = false }) { Text("移除分享内容") }
-        }
+        SharePanel(share, state, model,
+            onClose = { shareOpen = false },
+            onDevices = { shareOpen = false; navigate(RemotePage.DEVICES) },
+            fileFormsAvailable = !textDocumentOpen,
+            openFileForm = { form ->
+                shareOpen = false
+                sharedFileForm = form
+                navigate(RemotePage.FILES)
+            },
+            onInput = { shareOpen = false; tvInput = true },
+        )
     }
-    if (sharedDownload) ManagementDialog("下载到电视", "shared-download-dialog", { sharedDownload = false }) { DownloadPanel(state, model) }
-    fun back() { if (page == RemotePage.FILES && textDocumentOpen) textBackRequest++ else navigate(page.androidBackDestination(deviceOrigin)) }
+    val fileSelectionBack = remember { mutableStateOf<(() -> Unit)?>(null) }
+    fun back() {
+        if (page == RemotePage.FILES) {
+            if (textDocumentOpen) {
+                textBackRequest++
+                return
+            }
+            fileSelectionBack.value?.let { cancel ->
+                cancel()
+                return
+            }
+        }
+        navigate(navigation.backDestination())
+    }
     BackHandler(enabled = page != RemotePage.REMOTE) { back() }
 
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -128,9 +151,12 @@ internal fun RemoteApp(model: RemoteViewModel, themeMode: ThemeMode = ThemeMode.
         onDispose { model.hardwareRemoteActive(false) }
     }
     val view = androidx.compose.ui.platform.LocalView.current
-    DisposableEffect(view, lifecycle, remoteActive, state.keepAwake, state.connected) {
+    DisposableEffect(view, lifecycle, page, state.keepAwake, state.connected) {
         val old = view.keepScreenOn
-        fun update() { view.keepScreenOn = old || (remoteActive && state.keepAwake && state.connected && lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) }
+        fun update() {
+            val foreground = lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
+            view.keepScreenOn = old || remoteScreenShouldStayOn(page, state.keepAwake, state.connected, foreground)
+        }
         val observer = androidx.lifecycle.LifecycleEventObserver { _, _ -> update() }
         lifecycle.addObserver(observer); update()
         onDispose { lifecycle.removeObserver(observer); view.keepScreenOn = old }
@@ -149,86 +175,93 @@ internal fun RemoteApp(model: RemoteViewModel, themeMode: ThemeMode = ThemeMode.
     CompositionLocalProvider(LocalRemoteHaptics provides if (state.keyHapticsEnabled) haptics else LocalRemoteHaptics.current) {
     Column(Modifier.fillMaxSize().background(RemoteColors.Background).safeDrawingPadding()
         .then(if (page == RemotePage.FILES && textDocumentOpen) Modifier.imePadding() else Modifier)) {
-        if (!mirrorFullscreen) Surface(color = RemoteColors.Header) {
-            Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(
-                    onClick = { if (page == RemotePage.REMOTE) navigate(RemotePage.MENU) else back() },
-                    modifier = Modifier.size(48.dp).testTag(if (page == RemotePage.REMOTE) "open-menu" else "navigate-back"),
-                ) {
-                    Icon(painterResource(if (page == RemotePage.REMOTE) R.drawable.ic_menu else R.drawable.ic_back),
-                        if (page == RemotePage.REMOTE) "打开功能菜单" else "返回", Modifier.size(24.dp))
-                }
-                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (page == RemotePage.FILES && textDocumentOpen) "文本查看与编辑" else page.title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f, fill = false).padding(start = 4.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (page == RemotePage.GAMEPAD) {
-                        GamepadSessionButton(gamepad, gamepadEnabled,
-                            { model.virtualGamepad.start(gamepadEnabled, allowSynthetic = true) }, { model.virtualGamepad.stop() })
-                        GamepadTypeSelector(gamepad, model.virtualGamepad::selectType)
-                    }
-                }
-                if (shared != null) IconButton({ shareOpen = true }, Modifier.size(48.dp)) {
-                    Icon(painterResource(R.drawable.ic_files), "待处理的分享", Modifier.size(24.dp))
-                }
-                if (isRemoteType) IconButton({ navigate(RemotePage.REMOTE_TYPES) }, Modifier.size(48.dp).testTag("open-remote-types")) {
-                    Icon(painterResource(R.drawable.ic_remote_types), "切换遥控器类型", Modifier.size(24.dp))
-                }
-                ConnectionBadge(state.connected, state.reconnecting || state.busy,
-                    if (state.connected) state.history.find { it.id == state.selected }?.visibleName.orEmpty() else state.connectingDevice?.visibleName.orEmpty(),
-                    onClick = { navigate(RemotePage.DEVICES) })
-                if (page == RemotePage.REMOTE) RemoteQuickMenu({ quickApps = true }, { tvInput = true }, { routinesOpen = true })
-            }
+        if (!mirrorFullscreen) {
+            val connecting = state.reconnecting || state.manuallyConnectingRemote
+            val badgeName = if (connecting) state.connectingDevice?.visibleName else
+                state.history.find { it.id == state.selected && state.connected }?.visibleName
+            MobileRemoteTopBar(
+                page = page,
+                onNavigateTo = { navigate(it) },
+                onBack = { back() },
+                connection = { compact ->
+                    ConnectionBadge(
+                        connected = state.connected && !connecting,
+                        connecting = connecting,
+                        deviceName = badgeName.orEmpty(),
+                        compact = compact,
+                        onClick = { navigate(RemotePage.DEVICES) },
+                    )
+                },
+                title = if (page == RemotePage.FILES && textDocumentOpen) FILE_TEXT_EDITOR_TITLE else page.title,
+                openShare = shared?.let { { shareOpen = true } },
+                gamepadActions = {
+                    GamepadSessionButton(gamepad, gamepadEnabled,
+                        { model.virtualGamepad.start(gamepadEnabled, allowSynthetic = true) }, { model.virtualGamepad.stop() })
+                    GamepadTypeSelector(gamepad, model.virtualGamepad::selectType)
+                },
+                homeActions = {
+                    RemoteQuickMenu(quickMenuOpen, { quickMenuOpen = it },
+                        onApps = { quickApps = true }, onInput = { tvInput = true },
+                        onRoutines = { routinesOpen = true }, onEditLayout = { layoutEditor = true })
+                },
+            )
         }
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
             Box(Modifier.widthIn(max = if (mirrorFullscreen || page == RemotePage.FILES && textDocumentOpen) androidx.compose.ui.unit.Dp.Infinity else if (page == RemotePage.GAMEPAD) RemoteDimensions.GamepadContentWidth else 560.dp).fillMaxWidth()) {
                 pages.SaveableStateProvider(page.name) {
                     when (page) {
                         RemotePage.MOUSE -> MouseScreen(state, model)
-                        RemotePage.REMOTE_TYPES -> RemoteTypePicker(RemotePage.valueOf(selectedTypeName), ::navigate)
+                        RemotePage.REMOTE_TYPES -> RemoteTypePicker(navigation.selectedRemoteType, ::navigate)
                         RemotePage.REMOTE -> RemoteControls(state, model) { navigate(RemotePage.RESULTS) }
                         RemotePage.DEVICES -> Devices(state, model)
-                        RemotePage.MENU -> FeatureMenu(::navigate)
+                        RemotePage.MENU -> RemoteFeatureMenu(::navigate)
+                        RemotePage.APP_CATALOG -> AppCatalogScreen(state, model)
                         RemotePage.APPS -> Applications(state, model) { name -> appDetailsPackage = name; navigate(RemotePage.APP_DETAILS) }
                         RemotePage.APP_DETAILS -> ApplicationDetails(appDetailsPackage, state, model) { navigate(RemotePage.APPS) }
                         RemotePage.TEXT -> TextCommands(state, model)
                         RemotePage.MODEL -> ModelSettings(state, model)
-                        RemotePage.SERVICE -> ServiceSettings(state, model)
+                        RemotePage.SERVICE -> ServiceSettings(state, model) { navigate(RemotePage.DEVICES) }
                         RemotePage.PERMISSIONS -> PermissionSettings(state, model)
                         RemotePage.DEVICE_INFO -> DeviceInformation(state, model)
-                        RemotePage.RESULTS -> PageContent(Modifier.testTag("results-page")) { ResultPanel(state.output) }
+                        RemotePage.RESULTS -> RemoteResultsPage(state.output)
                         RemotePage.HELP -> HelpScreen()
                         RemotePage.ABOUT -> AboutScreen()
-                        RemotePage.SETTINGS -> AppearanceSettings(themeMode, onThemeChange) {
-                            OutlinedButton({ layoutEditor = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("自定义此电视的遥控按键") }
-                            RemoteComfortSettings(state, model)
+                        RemotePage.SETTINGS -> MobileRemoteSettings(
+                            themeMode, onThemeChange,
+                            editLayout = { layoutEditor = true },
+                            keepAwake = state.keepAwake,
+                            onKeepAwakeChange = model::setKeepAwake,
+                            floatingTransparency = state.floatingRemoteTransparency,
+                            onFloatingTransparencyChange = model::setFloatingRemoteTransparency,
+                        ) {
+                            RemoteVolumeKeySettings(state.volumeKeysEnabled, model::setVolumeKeysEnabled)
                             VoiceSettingsPanel(model.voice)
-                            FloatingRemoteSettings(state.floatingRemoteTransparency, model::setFloatingRemoteTransparency)
-                            Panel {
-                                Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("remote-key-haptics")
-                                    .toggleable(value = state.keyHapticsEnabled, role = Role.Switch, onValueChange = model::setKeyHapticsEnabled)
-                                    .padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Column(Modifier.weight(1f)) {
-                                        Text("遥控按键震动反馈", style = MaterialTheme.typography.bodyLarge)
-                                        Text("点按短震，长按持续弱震", style = MaterialTheme.typography.bodyMedium, color = RemoteColors.Secondary)
-                                    }
-                                    Switch(checked = state.keyHapticsEnabled, onCheckedChange = null)
-                                }
-                            }
+                            RemoteHapticSettings(state.keyHapticsEnabled, model::setKeyHapticsEnabled)
                         }
                         RemotePage.TOUCHPAD -> TouchpadScreen(state, model)
                         RemotePage.GAMEPAD -> GamepadScreen(state, model)
                         RemotePage.KEYPAD -> KeypadScreen(state, model)
-                        RemotePage.SCREENSHOT -> ScreenshotScreen(state, model, mirrorFullscreen) { mirrorFullscreen = it }
+                        RemotePage.SCREENSHOT -> ScreenshotScreen(
+                            state, model, mirrorFullscreen, { mirrorFullscreen = it }, screenshot, decodedScreenshot,
+                            screenshotScroll,
+                        )
                         RemotePage.MEDIA_CONTROL -> MediaControls(state, model)
                         RemotePage.SCHEDULES -> {
-                            val scheduleState by model.schedules.state.collectAsState()
-                            SchedulePanel(state.connected, scheduleState, state.apps, model::listApps, model.schedules::refresh, model.schedules::save, model.schedules::delete, model.schedules::enable, state.history.find { it.id == state.selected }?.visibleName ?: "当前被控设备", runOnce = model.schedules::runOnce, refreshQuietly = model.schedules::refreshQuietly, update = model.schedules::update)
+                            val session by model.runtimeSession.collectAsState()
+                            val lifecycleState by lifecycle.currentStateFlow.collectAsState()
+                            SchedulePage(
+                                model.schedules, state.connected, state.apps, model::listApps,
+                                target = state.history.find { it.id == (session?.deviceId ?: state.selected) },
+                                connectedName = session?.deviceName,
+                                foreground = lifecycleState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED),
+                            )
                         }
-                        RemotePage.FILES -> FileBrowserScreen(state, model, textBackRequest)
+                        RemotePage.FILES -> FileBrowserScreen(state, model, textBackRequest, fileSelectionBack, sharedFileForm) { sharedFileForm = null }
                     }
                 }
             }
             if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth().align(Alignment.TopCenter), color = RemoteColors.Brand)
-            TvInputFocusPrompt(remoteActive && state.connected && focusedEditor != null && !tvInput && !quickApps && !routinesOpen && !shareOpen && !sharedDownload,
+            TvInputFocusPrompt(remoteActive && state.connected && focusedEditor != null && !tvInput && !quickApps && !routinesOpen && !shareOpen,
                 { focusInputRequested = true; tvInput = true }, Modifier.align(Alignment.BottomCenter).padding(16.dp))
             SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(16.dp))
         }
@@ -236,216 +269,44 @@ internal fun RemoteApp(model: RemoteViewModel, themeMode: ThemeMode = ThemeMode.
     }
 }
 
-@Composable
-private fun FeatureMenu(navigate: (RemotePage) -> Unit) {
-    PageContent(Modifier.testTag("feature-menu")) {
-        Text("设备与应用", style = MaterialTheme.typography.titleMedium)
-        Text("管理应用、配置模型与个性化外观", style = MaterialTheme.typography.bodyMedium, color = RemoteColors.Secondary)
-        Surface(shape = MaterialTheme.shapes.small, color = RemoteColors.Surface) {
-            Column {
-                remoteFeatures.chunked(3).forEachIndexed { rowIndex, row ->
-                    if (rowIndex > 0) HorizontalDivider(color = RemoteColors.Divider, thickness = 0.5.dp)
-                    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), verticalAlignment = Alignment.CenterVertically) {
-                        row.forEachIndexed { columnIndex, feature ->
-                            if (columnIndex > 0) Box(Modifier.width(0.5.dp).fillMaxHeight().background(RemoteColors.Divider))
-                            Column(
-                                Modifier.weight(1f).fillMaxHeight().heightIn(min = 104.dp).testTag("feature-${feature.page.name.lowercase()}")
-                                    .clickable(role = Role.Button) { navigate(feature.page) }.padding(horizontal = 8.dp, vertical = 20.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                Icon(painterResource(feature.icon), null, Modifier.size(28.dp), tint = RemoteColors.Action)
-                                Text(feature.page.title, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
-                            }
-                        }
-                        repeat(3 - row.size) {
-                            Box(Modifier.width(0.5.dp).fillMaxHeight().background(RemoteColors.Divider))
-                            Spacer(Modifier.weight(1f))
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun RemoteControls(state: RemoteUiState, model: RemoteViewModel, showResults: () -> Unit) {
-    var draft by rememberSaveable { mutableStateOf("") }
+    val draft by model.commandDraft.collectAsState()
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     fun submit() {
-        if (model.text(draft)) {
-            draft = ""
+        if (model.text(draft.text)) {
             focus.clearFocus()
             keyboard?.hide()
         }
     }
-    var feedbackVisible by remember { mutableStateOf(state.feedback.remainingVisibleMillis() > 0L) }
-    LaunchedEffect(state.feedback.revision) {
-        val remaining = state.feedback.remainingVisibleMillis()
-        feedbackVisible = remaining > 0L
-        if (feedbackVisible) {
-            delay(remaining)
-            feedbackVisible = false
-        }
-    }
-    val density = LocalDensity.current
-    val fontScale = density.fontScale.coerceAtLeast(1f)
-    val imeVisible = WindowInsets.ime.getBottom(density) > 0
+    val media by model.mediaControl.state.collectAsState()
+    val mediaAvailable = "media.status" in state.tools
+    ObserveMediaPlayback(state, model)
+    val volume by model.remoteVolume.state.collectAsState()
+    val volumeSetting by model.remoteVolume.setting.collectAsState()
+    val screenOn by model.screenPower.state.collectAsState()
+    val screenBusy by model.screenPower.busy.collectAsState()
     RemoteKeyLifecycle(model.remoteKeys)
     CompositionLocalProvider(LocalRemoteKeySender provides model.remoteKeys) {
-    Box(Modifier.fillMaxSize().testTag("remote-page").padding(
-        start = RemoteDimensions.OuterPadding, end = RemoteDimensions.OuterPadding,
-        top = RemoteDimensions.OuterPadding, bottom = if (imeVisible) 0.dp else RemoteDimensions.OuterPadding,
-    ), contentAlignment = Alignment.TopCenter) {
-        Surface(shape = MaterialTheme.shapes.small, color = RemoteColors.Fill,
-            modifier = Modifier.widthIn(max = RemoteDimensions.Width).fillMaxWidth().fillMaxHeight()) {
-            Column(Modifier.fillMaxSize()) {
-                BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-                    val panelHeight = maxOf(maxHeight, RemoteDimensions.CompactControlsHeight + RemoteDimensions.CompactFontHeightGrowth * (fontScale - 1f))
-                    val volumeStepButtons = maxWidth >= RemoteDimensions.VolumeStepButtonsMinWidth
-                    Column(Modifier.verticalScroll(rememberScrollState())) {
-                        Column(
-                            Modifier.height(panelHeight).fillMaxWidth().padding(
-                                start = 0.dp, end = 0.dp,
-                                top = RemoteDimensions.VerticalPadding, bottom = 8.dp,
-                            ),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            val volume by model.remoteVolume.state.collectAsState()
-                            val volumeSetting by model.remoteVolume.setting.collectAsState()
-                            val screenOn by model.screenPower.state.collectAsState()
-                            val screenBusy by model.screenPower.busy.collectAsState()
-                            Row(Modifier.fillMaxWidth().testTag("remote-power-volume"), verticalAlignment = Alignment.Bottom) {
-                                IconButton(model.screenPower::toggle, enabled = state.connected && screenOn != null && !screenBusy,
-                                    modifier = Modifier.size(48.dp).mirrorControlBacking()) {
-                                    Icon(painterResource(if (screenOn == false) R.drawable.ic_screen_on else R.drawable.ic_screen_off),
-                                        if (screenOn == false) "打开屏幕" else "关闭屏幕", Modifier.size(24.dp))
-                                }
-                                RemoteIconButton({ model.key("mute") }, enabled = state.connected, debugName = "mute") { Icon(painterResource(R.drawable.ic_mute), "静音") }
-                                if (volumeStepButtons) RemoteIconButton({ model.key("volume_down") }, enabled = state.connected, debugName = "volume_down") { Icon(painterResource(R.drawable.ic_volume_down), "音量 −") }
-                                RemoteVolumeSlider(volume, state.connected, model.remoteVolume::setFraction, Modifier.weight(1f), setting = volumeSetting)
-                                if (volumeStepButtons) RemoteIconButton({ model.key("volume_up") }, enabled = state.connected, debugName = "volume_up") { Icon(painterResource(R.drawable.ic_volume_up), "音量 +") }
-                                RemoteIconButton({ model.key("power") }, enabled = state.connected, debugName = "power",
-                                    modifier = Modifier.size(48.dp).then(if (LocalMirrorOverlay.current) Modifier else Modifier.background(RemoteColors.Surface, CircleShape))) {
-                                    Icon(painterResource(R.drawable.ic_power), "电源", Modifier.size(24.dp),
-                                        tint = if (state.connected) RemoteColors.Warning else RemoteColors.Disabled)
-                                }
-                            }
-                            Column(Modifier.weight(1f).fillMaxWidth().padding(horizontal = RemoteDimensions.CompactInnerPadding), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
-                                    Surface(shape = MaterialTheme.shapes.small, color = RemoteColors.Surface,
-                                        modifier = Modifier.fillMaxWidth().testTag("remote-status")) {
-                                        Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                            if (feedbackVisible) {
-                                                Text(state.feedback.phase.label, style = MaterialTheme.typography.bodySmall,
-                                                    color = if (state.feedback.phase == FeedbackPhase.ERROR) RemoteColors.Warning else RemoteColors.Secondary)
-                                                Text(state.feedback.text, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.testTag("remote-feedback"))
-                                                TextButton(showResults, modifier = Modifier.heightIn(min = 48.dp)) { Text("查看执行结果", style = MaterialTheme.typography.bodySmall) }
-                                            } else if (!state.connected && (state.reconnecting || state.busy)) {
-                                                Text("连接状态", style = MaterialTheme.typography.bodySmall, color = RemoteColors.Secondary)
-                                                Text(state.status, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.testTag("remote-connection-progress"))
-                                            } else {
-                                                Text("播放状态", style = MaterialTheme.typography.bodySmall, color = RemoteColors.Secondary)
-                                                Text(state.mediaStatus, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.testTag("remote-playback"))
-                                            }
-                                        }
-                                    }
-                                }
-                                if (!feedbackVisible) {
-                                    Row(Modifier.fillMaxWidth().testTag("remote-media-controls"), horizontalArrangement = Arrangement.SpaceEvenly) {
-                                        RemoteKey(R.drawable.ic_previous, "上一曲", state.connected, size = 52.dp, showLabel = false, key = "media_previous") { model.key("media_previous") }
-                                        RemoteKey(R.drawable.ic_play_pause, "播放 / 暂停", state.connected, size = 52.dp, showLabel = false, key = "play_pause") { model.key("play_pause") }
-                                        RemoteKey(R.drawable.ic_next, "下一曲", state.connected, size = 52.dp, showLabel = false, key = "media_next") { model.key("media_next") }
-                                    }
-                                }
-                            }
-                            Box(Modifier.size(RemoteDimensions.Dpad).testTag("remote-dpad").background(RemoteColors.Surface, CircleShape).border(0.5.dp, RemoteColors.Divider, CircleShape)) {
-                                @Composable fun Direction(icon: Int, label: String, key: String, alignment: Alignment, padding: PaddingValues) {
-                                    RemoteIconButton({ model.key(key) }, enabled = state.connected, modifier = Modifier.align(alignment).padding(padding).size(60.dp), debugName = key, overlayBacking = false) {
-                                        Icon(painterResource(icon), label, Modifier.size(28.dp))
-                                    }
-                                }
-                                Direction(R.drawable.ic_up, "向上", "up", Alignment.TopCenter, PaddingValues(top = 8.dp))
-                                Direction(R.drawable.ic_down, "向下", "down", Alignment.BottomCenter, PaddingValues(bottom = 8.dp))
-                                Direction(R.drawable.ic_left, "向左", "left", Alignment.CenterStart, PaddingValues(start = 8.dp))
-                                Direction(R.drawable.ic_right, "向右", "right", Alignment.CenterEnd, PaddingValues(end = 8.dp))
-                                Box(Modifier.size(RemoteDimensions.Confirm).align(Alignment.Center)
-                                    .background(if (LocalMirrorOverlay.current) RemoteColors.Fill else if (state.connected) RemoteColors.Action else RemoteColors.Disabled, CircleShape)
-                                    .then(if (LocalMirrorOverlay.current) Modifier.border(0.5.dp, RemoteColors.Divider, CircleShape) else Modifier)
-                                    .remoteKeyInput("ok", state.connected) { model.key("ok") }, contentAlignment = Alignment.Center) {
-                                    Text("OK", fontSize = 20.sp, color = if (LocalMirrorOverlay.current && !state.connected) RemoteColors.Disabled else RemoteColors.OnAction)
-                                }
-                            }
-                            Row(Modifier.fillMaxWidth().padding(horizontal = RemoteDimensions.CompactInnerPadding).testTag("remote-navigation-controls"), horizontalArrangement = Arrangement.SpaceEvenly) {
-                                RemoteKey(R.drawable.ic_back, "返回", state.connected, size = 58.dp, showLabel = false, key = "back") { model.key("back") }
-                                RemoteKey(R.drawable.ic_home, "主页", state.connected, size = 58.dp, showLabel = false, key = "home") { model.key("home") }
-                                RemoteKey(R.drawable.ic_device_menu, "设备菜单", state.connected, size = 58.dp, showLabel = false, key = "menu") { model.key("menu") }
-                            }
-                        }
-                        if (state.remoteLayout.shortcuts.isNotEmpty()) Column(Modifier.fillMaxWidth().padding(RemoteDimensions.InnerPadding), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            CustomRemoteKeys(state, model)
-                        }
-                    }
-                }
-                RemoteCommandInput(model.voice, state.connected, state.modelConfigured, state.submitting, draft, { draft = it }, ::submit,
-                    Modifier.fillMaxWidth().mirrorControlBacking(MaterialTheme.shapes.small).padding(
-                        start = RemoteDimensions.CompactInnerPadding, end = RemoteDimensions.CompactInnerPadding,
-                        bottom = if (imeVisible) 8.dp else RemoteDimensions.VerticalPadding))
-            }
-        }
-    }
-    }
-}
-
-@Composable
-internal fun RemoteKey(icon: Int, label: String, enabled: Boolean, tint: Color = RemoteColors.Text, size: androidx.compose.ui.unit.Dp = 48.dp, showLabel: Boolean = true, key: String = label, action: () -> Unit) {
-    Column(
-        Modifier.widthIn(min = if (showLabel) 64.dp else size).remoteKeyInput(key, enabled, action)
-            .semantics(mergeDescendants = true) { if (!showLabel) contentDescription = label }.padding(4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Box(Modifier.size(size).then(if (LocalMirrorOverlay.current) Modifier.mirrorControlBacking()
-            else Modifier.background(RemoteColors.Surface, CircleShape)), contentAlignment = Alignment.Center) {
-            Icon(painterResource(icon), null, Modifier.size(24.dp), tint = if (enabled) tint else RemoteColors.Disabled)
-        }
-        if (showLabel) Text(label, modifier = Modifier.mirrorControlBacking(MaterialTheme.shapes.small)
-            .then(if (LocalMirrorOverlay.current) Modifier.padding(horizontal = 4.dp) else Modifier),
-            style = MaterialTheme.typography.bodySmall, color = if (enabled) RemoteColors.Text else RemoteColors.Disabled)
-    }
-}
-
-@Composable
-private fun RemoteTypePicker(selected: RemotePage, navigate: (RemotePage) -> Unit) {
-    PageContent(Modifier.testTag("remote-types-page")) {
-        Text("选择适合当前操作的遥控器", style = MaterialTheme.typography.bodyMedium, color = RemoteColors.Secondary)
-        Surface(color = RemoteColors.Surface, shape = MaterialTheme.shapes.small) {
-            Column {
-                remoteTypes.forEachIndexed { index, type ->
-                    if (index > 0) HorizontalDivider(color = RemoteColors.Divider, thickness = 0.5.dp)
-                    Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).testTag("remote-type-${type.page.name.lowercase()}")
-                        .clickable(role = Role.Button) { navigate(type.page) }.padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                        Icon(painterResource(type.icon), null, Modifier.size(24.dp), tint = RemoteColors.Action)
-                        Text(if (type.page == RemotePage.REMOTE) "标准遥控器" else type.page.title,
-                            Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-                        if (type.page == selected) Text("当前", style = MaterialTheme.typography.bodySmall, color = RemoteColors.Action)
-                        Icon(painterResource(R.drawable.ic_right), null, Modifier.size(24.dp), tint = RemoteColors.Secondary)
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-internal fun RemoteIconButton(onClick: () -> Unit, enabled: Boolean, modifier: Modifier = Modifier, debugName: String = "remote-key", overlayBacking: Boolean = true, content: @Composable () -> Unit) {
-    Box(modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-        .then(if (overlayBacking) Modifier.mirrorControlBacking() else Modifier).remoteKeyInput(debugName, enabled, onClick),
-        contentAlignment = Alignment.Center) {
-        CompositionLocalProvider(LocalContentColor provides if (enabled) RemoteColors.Text else RemoteColors.Disabled) { content() }
+        StandardMobileRemotePage(
+            state.connected, volume, volumeSetting, model.remoteVolume::setFraction,
+            playback = remotePlaybackLabel(state.connected, mediaAvailable, media),
+            feedback = visibleRemoteFeedback(state.feedback),
+            feedbackLabel = state.feedback.phase.label,
+            feedbackError = state.feedback.phase == FeedbackPhase.ERROR,
+            connectionProgress = state.status.takeIf { !state.connected && (state.reconnecting || state.manuallyConnectingRemote) },
+            showResults = showResults, sendKey = { model.key(it) }, layout = state.remoteLayout, openApp = model::openApp,
+            screenOn = screenOn,
+            screenBusy = screenBusy,
+            toggleScreen = model.screenPower::toggle,
+            volumeKeysAvailable = "remote.key" in state.tools,
+            volumeSliderAvailable = "media.volume" in state.tools,
+            input = { modifier ->
+                RemoteCommandInput(model.voice, state.connected, state.modelConfigured, state.submitting, draft.text, model::updateCommandDraft, ::submit, modifier)
+            },
+        )
     }
 }
 

@@ -1,6 +1,12 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application android:label="AIRC input fixture" android:theme="@android:style/Theme.Material.NoActionBar">
         <provider android:name=".InputJournalProvider" android:authorities="ernest.airc.inputfixture.journal" android:exported="true" android:readPermission="android.permission.DUMP" />
-        <activity android:name=".InputActivity" android:exported="true" />
+        <activity android:name=".InputActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+        </activity>
     </application>
 </manifest>

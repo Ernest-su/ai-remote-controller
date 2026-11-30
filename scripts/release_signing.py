@@ -115,16 +115,16 @@ def install_public_key(directory):
     folder = outside_checkout(directory)
     public = command("openssl", "pkey", "-pubin", "-in", str(folder / "runtime-signing-public.pem"),
                      "-outform", "DER", capture=True)
-    trust = ROOT / "androidApp/src/main/kotlin/ernest/airc/ReleaseTrust.kt"
+    trust = ROOT / "shared/src/commonMain/kotlin/ernest/airc/Release.kt"
     source, count = re.subn(r'PUBLIC_KEY_DER = "[A-Za-z0-9+/=]+"',
                             f'PUBLIC_KEY_DER = "{base64.b64encode(public).decode()}"', trust.read_text())
     if count != 1:
-        raise ValueError("Expected exactly one Android trust root")
+        raise ValueError("Expected exactly one runtime release trust root")
     shutil.copyfile(folder / "runtime-signing-public.pem", ROOT / "docs/release-public-key.pem")
     (ROOT / "docs/android-release-certificate.pem").write_text((folder / "android-signing-certificate.pem").read_text())
     shutil.copyfile(folder / "signing-info.json", ROOT / "docs/release-signing.json")
     trust.write_text(source)
-    print("Installed public keys, certificate fingerprints and the Android trust root.")
+    print("Installed public keys, certificate fingerprints and the shared runtime release trust root.")
 
 
 def run(directory, arguments):

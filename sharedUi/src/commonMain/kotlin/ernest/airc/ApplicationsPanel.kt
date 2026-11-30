@@ -20,16 +20,20 @@ fun ApplicationsPanel(apps: List<InstalledApp>, connected: Boolean, loading: Boo
     onRefresh: () -> Unit, onOpen: (String) -> Unit,
     onUninstall: ((String) -> Unit)? = null, onClearCache: ((String) -> Unit)? = null,
     management: @Composable ColumnScope.() -> Unit = {}, icon: @Composable (String) -> Unit = {},
-    actionsBusy: Boolean = false, operationMessage: String? = null, onDetails: ((String) -> Unit)? = null,
-    favorites: List<String> = emptyList(), onFavorite: ((String) -> Unit)? = null, onReadSizes: (() -> Unit)? = null, sizing: Boolean = false, operationNoticeIds: List<String> = emptyList()) {
+    actionsBusy: Boolean = false, taskFeedbacks: List<AppTaskFeedback> = emptyList(), onDetails: ((String) -> Unit)? = null,
+    favorites: List<String> = emptyList(), onFavorite: ((String) -> Unit)? = null, onReadSizes: (() -> Unit)? = null,
+    sizing: Boolean = false, modifier: Modifier = Modifier, session: Any? = null,
+) {
     var dismissedNoticeIds by rememberSaveable { mutableStateOf(emptyList<String>()) }
-    val noticeIds = operationNoticeIds.ifEmpty { listOf(operationMessage.orEmpty()) }
     var packageName by rememberSaveable { mutableStateOf("") }
     var query by rememberSaveable { mutableStateOf("") }
     var sortName by rememberSaveable { mutableStateOf(AppSort.DEFAULT.name) }
     var descending by rememberSaveable { mutableStateOf(false) }
     var sortMenu by remember { mutableStateOf(false) }
-    val sort = AppSort.entries.firstOrNull { it.name == sortName } ?: AppSort.DEFAULT
+    val canSortBySize = onReadSizes != null || apps.any { it.sizeQueried }
+    val sorts = if (canSortBySize) AppSort.entries else AppSort.entries.filterNot { it == AppSort.SIZE }
+    val sort = sorts.firstOrNull { it.name == sortName } ?: AppSort.DEFAULT
+    val sortDescending = sort.name == sortName && descending
     var category by rememberSaveable { mutableStateOf("all") }
     var visibleCount by rememberSaveable { mutableStateOf(30) }
     var showPackage by rememberSaveable { mutableStateOf(false) }
@@ -44,8 +48,11 @@ fun ApplicationsPanel(apps: List<InstalledApp>, connected: Boolean, loading: Boo
     val enabled = connected && !loading && !actionsBusy
     val matches = sortInstalledApps(filterInstalledApps(apps, query).filter {
         when (category) { "user" -> it.system == false; "system" -> it.system == true; else -> true }
-    }, sort, descending, favorites)
-    LaunchedEffect(sort, connected, loading, apps, error, sizing) {
+    }, sort, sortDescending, favorites)
+    LaunchedEffect(session, connected) {
+        if (session != null && connected && apps.isEmpty() && !loading && error == null) onRefresh()
+    }
+    LaunchedEffect(sort, connected, loading, apps, error, sizing, onReadSizes != null) {
         if (sort == AppSort.SIZE && connected && !loading && !sizing && error == null && apps.any { !it.sizeQueried }) onReadSizes?.invoke()
     }
     fun refreshApps() { if (sort == AppSort.SIZE && onReadSizes != null) onReadSizes() else onRefresh() }
@@ -67,7 +74,7 @@ fun ApplicationsPanel(apps: List<InstalledApp>, connected: Boolean, loading: Boo
             ActionButton("启动应用", enabled) { selectedPackage = null; launchApp(app.packageName) }
         }
     }
-    LazyColumn(Modifier.fillMaxSize().testTag("apps-page"), state = list, contentPadding = PaddingValues(16.dp)) {
+    LazyColumn(modifier.fillMaxSize().testTag("apps-page"), state = list, contentPadding = PaddingValues(16.dp)) {
         item(key = "tools") {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -78,7 +85,7 @@ fun ApplicationsPanel(apps: List<InstalledApp>, connected: Boolean, loading: Boo
                     ManagementIconButton(ManagementIcons.Refresh, "刷新应用列表", enabled && !(sort == AppSort.SIZE && sizing), "apps-refresh", ::refreshApps)
                     Box {
                         ManagementIconButton(ManagementIcons.More, "应用管理工具", tag = "apps-tools") { menu = true }
-                        DropdownMenu(menu, { menu = false }) {
+                        ManagementDropdownMenu(menu, { menu = false }) {
                             DropdownMenuItem(text = { Text("按包名打开") }, onClick = { menu = false; showPackage = true })
                             DropdownMenuItem(text = { Text("管理任务") }, onClick = { menu = false; showManagement = true })
                         }
@@ -97,8 +104,8 @@ fun ApplicationsPanel(apps: List<InstalledApp>, connected: Boolean, loading: Boo
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Box {
                         OutlinedButton({ sortMenu = true }, modifier = Modifier.heightIn(min = 48.dp).testTag("apps-sort"), shape = MaterialTheme.shapes.small) { Text("排序：${sort.label}") }
-                        DropdownMenu(sortMenu, { sortMenu = false }) {
-                            AppSort.entries.forEach { option ->
+                        ManagementDropdownMenu(sortMenu, { sortMenu = false }) {
+                            sorts.forEach { option ->
                                 DropdownMenuItem(text = { Text(option.label) }, modifier = Modifier.testTag("apps-sort-${option.name.lowercase()}"), onClick = {
                                     sortName = option.name; descending = option.descendingDefault; sortMenu = false; visibleCount = 30
                                     scope.launch { list.scrollToItem(0) }
@@ -119,8 +126,10 @@ fun ApplicationsPanel(apps: List<InstalledApp>, connected: Boolean, loading: Boo
                 if (!connected) ManagementMessage("设备未连接，可浏览已有列表；连接后即可刷新和管理应用。")
                 if (loading) { LinearProgressIndicator(Modifier.fillMaxWidth()); Text("正在读取应用列表…", style = MaterialTheme.typography.bodySmall, color = RemoteColors.Secondary) }
                 error?.let { message -> ManagementMessage(message, error = true, actionLabel = if (enabled) "重新加载" else null, action = ::refreshApps) }
-                if (operationMessage != null && noticeIds.any { it !in dismissedNoticeIds }) {
-                    TaskNotice(operationMessage, { showManagement = true }, { dismissedNoticeIds = noticeIds }, "apps", "关闭应用任务提示")
+                taskFeedbacks.firstOrNull { it.identity !in dismissedNoticeIds }?.let { feedback ->
+                    TaskNotice(feedback.message, { showManagement = true },
+                        { dismissedNoticeIds = (dismissedNoticeIds + feedback.identity).takeLast(32) },
+                        "apps", "关闭应用任务提示")
                 }
                 launchName?.let { name -> ManagementMessage("已请求打开 $name，可查看操作反馈。", actionLabel = "查看操作结果") { showResult = true } }
                 Text("${matches.size} 个${if (query.isNotBlank()) "匹配的" else ""}应用", style = MaterialTheme.typography.bodySmall, color = RemoteColors.Secondary)
@@ -163,7 +172,7 @@ private fun ApplicationManagementRow(app: InstalledApp, enabled: Boolean, onDeta
         favorite?.invoke()
         Box {
             ManagementIconButton(ManagementIcons.More, "更多 ${app.label ?: app.packageName}", tag = "app-more-${app.packageName}") { menu = true }
-            DropdownMenu(menu, { menu = false }) {
+            ManagementDropdownMenu(menu, { menu = false }) {
                 if (favorite != null) DropdownMenuItem(text = { Text("启动应用") }, enabled = enabled, onClick = { menu = false; onOpen() })
                 DropdownMenuItem(text = { Text("应用详情") }, onClick = { menu = false; onDetail() })
                 onCache?.let { DropdownMenuItem(text = { Text("清理缓存") }, enabled = enabled, onClick = { menu = false; it() }) }
@@ -172,3 +181,26 @@ private fun ApplicationManagementRow(app: InstalledApp, enabled: Boolean, onDeta
         }
     }
 }
+
+data class AppTaskFeedback(val identity: String, val message: String)
+
+fun appTaskFeedbacks(
+    management: AppManagementState,
+    cache: AppCacheState,
+    vararg installations: AppInstallationState,
+): List<AppTaskFeedback> = buildList<Pair<Int, AppTaskFeedback>> {
+    fun task(id: String?, name: String, pending: Boolean, busy: Boolean, error: String?, result: String?) {
+        val identity = "$name:${id ?: "current"}"
+        when {
+            pending -> add(0 to AppTaskFeedback(identity, "$name 等待确认"))
+            busy -> add(1 to AppTaskFeedback(identity, "正在处理$name"))
+            error != null -> add(2 to AppTaskFeedback(identity, "$name 遇到问题，请查看详情"))
+            result != null -> add(3 to AppTaskFeedback(identity, "可查看${name}结果"))
+        }
+    }
+    task(management.noticeId, "应用卸载", management.proposal != null, management.busy, management.error, management.message)
+    task(cache.noticeId, "缓存清理", cache.proposal != null, cache.busy, cache.error, cache.message)
+    installations.forEach { installation ->
+        task(installation.noticeId, "应用安装", installation.proposal != null, installation.busy, installation.error, installation.message)
+    }
+}.sortedBy { it.first }.map { it.second }

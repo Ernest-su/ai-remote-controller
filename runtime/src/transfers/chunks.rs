@@ -12,7 +12,6 @@ use futures_util::StreamExt;
 use sha2::{Digest, Sha256};
 use std::{
     io::{Read, Seek, SeekFrom},
-    os::fd::AsRawFd,
     sync::atomic::Ordering,
 };
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
@@ -196,27 +195,11 @@ async fn upload_for(task: std::sync::Arc<Transfer>, headers: HeaderMap, body: Bo
         }
         let mut slot = task_copy.destination.lock().unwrap();
         let dest = slot.as_mut().context("destination missing")?;
-        if dest.overwrite {
-            bail!("resumable overwrite is not supported; use the confirmed single-file upload");
-        }
         cancelled(&task_copy)?;
         if dest.copy_commit {
             return Ok(slot.take());
         }
-        if unsafe {
-            libc::syscall(
-                libc::SYS_renameat2,
-                dest.parent.as_raw_fd(),
-                dest.temporary.as_ptr(),
-                dest.parent.as_raw_fd(),
-                dest.destination.as_ptr(),
-                libc::RENAME_NOREPLACE,
-            )
-        } != 0
-        {
-            return Err(std::io::Error::last_os_error().into());
-        }
-        dest.committed = true;
+        super::commit::atomic_commit(dest)?;
         task_copy.phase("completed");
         Ok(None)
     });

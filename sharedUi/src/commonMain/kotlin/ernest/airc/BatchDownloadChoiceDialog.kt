@@ -15,9 +15,9 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 
 @Composable
-internal fun BatchDownloadChoiceDialog(count: Int, enabled: Boolean, onConfirm: (BatchDownloadMode) -> Unit, onDismiss: () -> Unit) {
+internal fun BatchDownloadChoiceDialog(count: Int, enabled: Boolean, onConfirm: (BatchDownloadMode) -> Unit, onDismiss: () -> Unit, folderExport: Boolean = true) {
     var selected by rememberSaveable { mutableStateOf(BatchDownloadMode.ZIP.name) }
-    AlertDialog(onDismissRequest = onDismiss, title = { Text("选择下载方式") },
+    ManagementAlertDialog(onDismissRequest = onDismiss, title = { Text("选择下载方式") },
         text = { Column(Modifier.verticalScroll(rememberScrollState()).selectableGroup(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("已选择 $count 个文件")
             BatchDownloadMode.entries.forEach { mode ->
@@ -26,7 +26,7 @@ internal fun BatchDownloadChoiceDialog(count: Int, enabled: Boolean, onConfirm: 
                     Icon(if (mode == BatchDownloadMode.ZIP) ManagementIcons.Transfer else ManagementIcons.File, null, Modifier.size(24.dp))
                     Column(Modifier.weight(1f)) {
                         Text(mode.title, style = MaterialTheme.typography.bodyLarge)
-                        Text(if (mode == BatchDownloadMode.ZIP) "保存为一个压缩文件" else "保留各自文件名，选择文件夹分别保存", style = MaterialTheme.typography.bodySmall, color = RemoteColors.Secondary)
+                        Text(if (mode == BatchDownloadMode.ZIP) "保存为一个压缩文件" else if (folderExport) "保留各自文件名，选择文件夹分别保存" else "分别用系统保存窗口保存每个文件", style = MaterialTheme.typography.bodySmall, color = RemoteColors.Secondary)
                     }
                     RadioButton(selected == mode.name, onClick = null)
                 }

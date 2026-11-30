@@ -19,6 +19,28 @@ import java.io.File
 /** Narrow-window and large-font fixture; no target operations. */
 class AppDetailsLayoutUiTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+    @Test fun aReadOnlyTargetCanRefreshDetailsWithoutEnablingManagement() {
+        val name = "fixture.app"
+        val app = TargetAppInfo(name, 10, 10001, 1, codePath = "/data/app/fixture", lastUpdateTime = "fixture", system = false)
+        val snapshot = AppControlSnapshot(name, 10, true, 0, false, AppControlCapabilities(true, true, true), emptyList())
+        var tools by mutableStateOf(listOf("apps.control_info"))
+        compose.setContent {
+            RemoteTheme {
+                AppDetailsPanel(name, AppControlState(name, details = AppControlDetails(app, snapshot)), true,
+                    tools, false, {}, { _, _ -> }, {}, {}, {}, {})
+            }
+        }
+        compose.onNodeWithText("刷新应用详情").performScrollTo().assertIsEnabled()
+        compose.onNodeWithText("启动应用").performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithText("强行停止").performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithText("清理缓存").performScrollTo().assertIsNotEnabled()
+        compose.runOnIdle { tools = tools + listOf("apps.open", "apps.clear_cache") }
+        compose.onNodeWithText("启动应用").performScrollTo().assertIsEnabled()
+        compose.onNodeWithText("清理缓存").performScrollTo().assertIsEnabled()
+        compose.onNodeWithText("清除全部数据").performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithText("卸载应用").performScrollTo().assertIsNotEnabled()
+    }
+
     @Test fun narrowLargeTextDetailsStayScrollableInBothThemes() {
         val app = TargetAppInfo("fixture.app", 10, 10001, 1, codePath = "/data/app/fixture", lastUpdateTime = "fixture", system = false)
         val systemApp = app.copy(system = true, versionCode = 10000, versionName = "1.0", builtInVersion = TargetAppVersion(1927, "5.1.1927.ae9b7129f.20221107", "/system/app/fixture"))

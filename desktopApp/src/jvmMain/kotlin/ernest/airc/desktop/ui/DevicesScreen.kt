@@ -10,7 +10,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 
 @Composable
-fun DesktopDevices(state: DesktopState, controller: DesktopController) = PageContent(Modifier.testTag("devices-page")) {
+fun DesktopDevices(state: DesktopState, controller: DesktopController) = DevicesPage {
     var host by rememberSaveable { mutableStateOf("") }
     var port by rememberSaveable { mutableStateOf("9876") }
     var endpoint by rememberSaveable { mutableStateOf("") }
@@ -38,19 +38,15 @@ fun DesktopDevices(state: DesktopState, controller: DesktopController) = PageCon
         OutlinedTextField(endpoint, { endpoint = it }, label = { Text("TCP ADB 地址（IP:端口）") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
         ActionButton("连接 ADB", !state.busy && endpoint.isNotBlank()) { controller.connectAdb(endpoint) }
     }
-    Panel {
-        SectionTitle("局域网服务", "已有服务可直接连接，无需 ADB。")
-        OutlinedTextField(host, { host = it }, label = { Text("目标地址") }, modifier = Modifier.fillMaxWidth().testTag("runtime-host"), singleLine = true)
-        OutlinedTextField(port, { port = it }, label = { Text("服务端口") }, modifier = Modifier.fillMaxWidth().testTag("runtime-port"), singleLine = true)
-        ActionButton("连接服务", !state.busy && host.isNotBlank() && port.toIntOrNull()?.let { it in 1..65535 } == true) { controller.connectLan(host, port.toInt()) }
-        OutlinedButton(controller::disconnect, enabled = state.connected && !state.busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), shape = MaterialTheme.shapes.small) { Text("断开连接") }
-    }
+    LanConnectionPanel(
+        host, { host = it }, port, { port = it }, state.connected, state.busy,
+        controller::connectLan, controller::disconnect,
+    )
     val diagnostic by controller.diagnostics.state.collectAsState()
-    val diagnosticHost = host.ifBlank { state.host }
-    val diagnosticPort = if (host.isBlank()) state.port else port.toIntOrNull()
-    NetworkDiagnosticsPanel(diagnostic, !state.busy && diagnosticHost.isNotBlank() && diagnosticPort?.let { it in 1..65535 } == true,
-        { controller.diagnose(diagnosticHost, diagnosticPort ?: return@NetworkDiagnosticsPanel) }, controller.diagnostics::cancel,
-        if (diagnosticHost.isBlank()) "" else "$diagnosticHost:${diagnosticPort ?: ""}")
+    DeviceDiagnosticsPanel(
+        diagnostic, host, port, state.host, state.port, !state.busy,
+        controller::diagnose, controller.diagnostics::cancel,
+    )
     if (state.busy) TextButton(controller::cancelConnection) { Text("取消操作") }
     OperationDetails(state.output)
 }

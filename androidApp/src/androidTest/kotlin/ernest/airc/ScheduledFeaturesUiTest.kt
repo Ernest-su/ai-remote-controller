@@ -20,6 +20,61 @@ import org.junit.Assert.*
 /** Isolated panels: no stored targets, network connections or device actions. */
 class ScheduledFeaturesUiTest {
     @get:Rule val compose=createAndroidComposeRule<ComponentActivity>()
+
+    @Test fun backClosesSchedulePickersWithoutLosingTheDraft() {
+        val back = ManagementBackStack()
+        compose.setContent {
+            RemoteTheme {
+                CompositionLocalProvider(LocalManagementBackStack provides back) {
+                    SchedulePanel(false, ScheduleState(), emptyList(), {}, {},
+                        { _, _, _, _, _, _ -> error("Unexpected submission") }, { _, _ -> }, { _, _, _ -> })
+                }
+            }
+        }
+        compose.onNodeWithText("新建定时操作").performScrollTo().performClick()
+        compose.onNodeWithText("每天固定时间").performScrollTo().performClick()
+        val time = compose.onNodeWithTag("schedule-time")
+        time.performScrollTo().performClick()
+        compose.onNodeWithTag("schedule-time-picker").assertExists()
+        compose.runOnIdle { assertTrue(back.dismissTop()) }
+        compose.onNodeWithTag("schedule-time-picker").assertDoesNotExist()
+        time.assertTextContains("选择执行时间")
+        compose.onNodeWithTag("schedule-action").performScrollTo().performClick()
+        compose.onNodeWithTag("schedule-action-menu").assertExists()
+        compose.runOnIdle { assertTrue(back.dismissTop()) }
+        compose.onNodeWithTag("schedule-action-menu").assertDoesNotExist()
+        time.assertExists()
+        compose.runOnIdle { assertFalse(back.dismissTop()) }
+    }
+
+    @Test fun returningToForegroundRefreshesAndRequiresFreshConfirmation() {
+        var foreground by mutableStateOf(true)
+        var backgroundGeneration by mutableLongStateOf(0L)
+        var refreshes = 0
+        val state = ScheduleState(sessionKey = "fixture", data = ScheduleList(emptyList(), 0, "2032-02-29 20:30", 28800))
+        compose.setContent {
+            RemoteTheme {
+                SchedulePanel(true, state, emptyList(), {}, { refreshes++ },
+                    { _, _, _, _, _, _ -> error("Unexpected submission") }, { _, _ -> }, { _, _, _ -> },
+                    refreshQuietly = {}, foreground = foreground, backgroundGeneration = backgroundGeneration)
+            }
+        }
+        compose.onNodeWithText("新建定时操作").performScrollTo().performClick()
+        compose.onNodeWithText("保存定时任务").performScrollTo().performClick()
+        compose.onNodeWithText("确认定时操作").assertIsDisplayed()
+        compose.runOnIdle { foreground = false }
+        compose.onNodeWithText("确认定时操作").assertDoesNotExist()
+        compose.runOnIdle { assertEquals(1, refreshes); foreground = true }
+        compose.onNodeWithText("保存定时任务").performScrollTo().assertIsEnabled()
+        compose.onNodeWithText("确认定时操作").assertDoesNotExist()
+        compose.runOnIdle { assertEquals(2, refreshes) }
+        compose.onNodeWithText("保存定时任务").performClick()
+        compose.onNodeWithText("确认定时操作").assertIsDisplayed()
+        compose.runOnIdle { backgroundGeneration++ }
+        compose.onNodeWithText("确认定时操作").assertDoesNotExist()
+        compose.runOnIdle { assertEquals(3, refreshes) }
+    }
+
     @Test fun timersExplainTargetExecutionAndKeepOfflineDraftsInBothThemes() {
         var dark by mutableStateOf(false)
         val empty=ScheduleState()
@@ -229,6 +284,10 @@ class ScheduledFeaturesUiTest {
         compose.onNodeWithTag("schedule-delay").performScrollTo().assertTextContains("61 秒", substring=true)
         compose.runOnIdle { state=state.copy(sessionKey="new-connection") }
         compose.onNodeWithTag("schedule-editing").assertDoesNotExist()
+        compose.onNodeWithText("新建定时操作").performScrollTo().performClick()
+        compose.onNodeWithTag("schedule-delay").performScrollTo().assertTextContains("30 分钟")
+        compose.onNodeWithTag("schedule-volume").assertDoesNotExist()
+        compose.onNodeWithText("收起新建任务").performScrollTo().performClick()
         compose.runOnIdle { state=state.copy(data=state.data!!.copy(tasks=state.data!!.tasks.map { it.copy(delaySeconds=null) })) }
         compose.onNodeWithTag("schedule-edit-edit").performScrollTo().performClick()
         compose.onNodeWithText("保存修改").performScrollTo().assertIsNotEnabled()

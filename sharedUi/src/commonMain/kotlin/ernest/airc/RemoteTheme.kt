@@ -1,6 +1,7 @@
 package ernest.airc
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -134,6 +135,7 @@ object RemoteDimensions {
     val CompactRemoteHeight = 304.dp
     val MirrorRemoteMinimumWidth = 144.dp
     val MirrorRemoteHeaderHeight = 48.dp
+    val MirrorRemoteMoveStep = 48.dp
     val MirrorRemoteBorderWidth = 1.dp
     val MirrorRemoteSourceHeight = 760.dp
     const val MirrorRemotePortraitFraction = 1f / 3f
@@ -141,6 +143,7 @@ object RemoteDimensions {
     val SettingRowHeight = 56.dp
     val ManagementWidth = 560.dp
     val ManagementDialogHeight = 640.dp
+    val ApkConfirmationBodyHeight = 400.dp
     val FileActionSlot = 56.dp
     val FileGridThumbnail = 80.dp
     val FilePreviewHeight = 280.dp
@@ -247,9 +250,10 @@ private fun RemotePaletteTheme(colors: RemotePalette, darkTheme: Boolean, conten
 }
 
 @Composable
-fun PageContent(modifier: Modifier = Modifier, spacing: Dp = 16.dp, contentPadding: Dp = 16.dp, content: @Composable ColumnScope.() -> Unit) {
+fun PageContent(modifier: Modifier = Modifier, spacing: Dp = 16.dp, contentPadding: Dp = 16.dp,
+    scrollState: ScrollState = rememberScrollState(), content: @Composable ColumnScope.() -> Unit) {
     Column(
-        modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(contentPadding),
+        modifier.fillMaxWidth().verticalScroll(scrollState).padding(contentPadding),
         verticalArrangement = Arrangement.spacedBy(spacing), content = content,
     )
 }
@@ -336,8 +340,15 @@ fun AppearanceSettings(mode: ThemeMode, onModeChange: (ThemeMode) -> Unit, addit
 }
 
 @Composable
+fun RemoteLayoutSettingsButton(onClick: () -> Unit) {
+    OutlinedButton(onClick, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+        Text("自定义此电视的遥控按键")
+    }
+}
+
+@Composable
 fun StopServiceConfirmation(enabled: Boolean, onDismiss: () -> Unit, onConfirm: () -> Unit) {
-    AlertDialog(
+    ManagementAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("停止目标服务？") },
         text = { Text("停止后将断开当前遥控连接。你可以稍后在服务管理中重新启动。") },

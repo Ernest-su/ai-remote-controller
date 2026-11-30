@@ -11,9 +11,9 @@ class NetworkDiagnostics(private val scope: CoroutineScope) {
     private val mutable = MutableStateFlow(DiagnosticState())
     val state = mutable.asStateFlow()
     private var job: Job? = null
-    fun run(host: String, port: Int, adb: (suspend () -> String)? = null, discoveryTimeoutMs: Long = 5000, discovery: (suspend () -> DiagnosticStage)? = null) {
+    fun run(host: String, port: Int, adb: (suspend () -> String)? = null, discoveryTimeoutMs: Long = 5000, discovery: (suspend (String?) -> DiagnosticStage)? = null) {
         if (state.value.running) return
-        mutable.value = DiagnosticState(running = true)
+        mutable.value = DiagnosticState(running = true, target = "${host.trim()}:$port")
         job = scope.launch {
             val connection = RuntimeConnection()
             suspend fun probe(name: String, action: suspend () -> String): Boolean {
@@ -31,12 +31,20 @@ class NetworkDiagnostics(private val scope: CoroutineScope) {
             try {
                 require(host.isNotBlank() && port in 1..65535) { "请填写有效目标地址和服务端口" }
                 if (adb != null) probe("ADB", adb) else append(DiagnosticStage("ADB", DiagnosticOutcome.SKIPPED, null, "未提供已授权 ADB 会话；直连服务不需要 ADB。"))
-                val http = probe("runtime HTTP") { val status = connection.status(host.trim(), port); "协议 ${status.protocol}，服务 ${status.version}" }
-                if (http) probe("WebSocket") { connection.connect(host.trim(), port); "握手与协议校验通过" }
+                var deviceId: String? = null
+                val http = probe("runtime HTTP") {
+                    val status = connection.status(host.trim(), port)
+                    deviceId = status.deviceId.takeIf(String::isNotBlank)
+                    "协议 ${status.protocol}，服务 ${status.version}"
+                }
+                if (http) probe("WebSocket") {
+                    connection.connect(host.trim(), port, expectedDeviceId = deviceId)
+                    "握手与协议校验通过"
+                }
                 else append(DiagnosticStage("WebSocket", DiagnosticOutcome.SKIPPED, null, "HTTP 状态失败，先修复地址、服务端口或协议。"))
                 if (discovery != null) {
                     val start = System.nanoTime()
-                    try { append(withTimeout(discoveryTimeoutMs) { discovery() }.copy(elapsedMs = (System.nanoTime() - start) / 1_000_000)) }
+                    try { append(withTimeout(discoveryTimeoutMs) { discovery(deviceId) }.copy(elapsedMs = (System.nanoTime() - start) / 1_000_000)) }
                     catch (e: TimeoutCancellationException) { append(DiagnosticStage("mDNS", DiagnosticOutcome.SKIPPED, (System.nanoTime() - start) / 1_000_000, "未观察到匹配公告；检查同一局域网及组播设置，或使用手动连接。")) }
                     catch (e: CancellationException) { throw e }
                     catch (_: Exception) { append(DiagnosticStage("mDNS", DiagnosticOutcome.FAILED, (System.nanoTime() - start) / 1_000_000, "发现服务读取失败，请检查局域网组播和系统权限。")) }

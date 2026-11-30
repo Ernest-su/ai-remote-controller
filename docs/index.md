@@ -15,11 +15,10 @@ AIRC 将 Android 手机变成既能按键操作、也能执行自然语言任务
 
 | 项目 | 范围 |
 | --- | --- |
-| 控制端 | Android 8.0 / API 26 及以上，包名 `ernest.airc` |
+| 控制端 | Android 8.0 / API 26 及以上（`ernest.airc`）、鸿蒙调试构建（`ernest.airc.hos`）和 JVM 桌面测试工具 |
 | 目标程序 | Android ARM64、ARMv7、x86_64，最低 API 26 |
 | 连接 | 目标 TCP ADB、Android 无线配对码、二维码；后续可直接连接健康 runtime |
 | 发现与通信 | IPv4 局域网、独立 `_airc._tcp.` mDNS、WebSocket |
 | AI | 兼容 chat completions 工具调用的服务 |
-| 未来平台 | KMP 共享协议；iOS、鸿蒙尚未实现 |
 
 生产签名 APK 从 [GitHub Releases](https://github.com/Ernest-su/ai-remote-controller/releases) 获取；尚无公开版本时可按[快速开始](getting-started.md)从源码构建。功能与使用限制见对应使用指南。项目原创代码使用 MIT License，第三方组件保留原许可证。

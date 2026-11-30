@@ -331,7 +331,7 @@ lockNow/reboot/shutdown框架接口是否存在与permissionProbeAvailable。
 
 ## 实时虚拟麦克风 `/voice`
 
-独立WebSocket，与 `/ws` 使用同一端口，单路互斥，不接受模型工具调用或持久化任务。控制端固定当前连接代际，按下立即连续采音，按20ms帧缓存最多400帧（约8秒），不丢弃/覆盖开头。换设备、后台、滑出或模式切换取消，正常松手停止采音后仍排空缓存。
+Android 和鸿蒙控制端使用独立 WebSocket，与 `/ws` 使用同一端口，单路互斥。此链路不接受模型工具调用或持久化任务，也不返回语音转写结果。控制端固定当前连接代际，按下立即连续采音，按20ms帧缓存最多400帧（约8秒），不丢弃/覆盖开头。换设备、后台、滑出或模式切换取消，正常松手停止采音后仍排空缓存。
 
 首帧JSON `{"packageName":"com.konka.bestlauncher","keyCode":1017}` 仅允许这两个字段，包名点分标识符最多255字符，keyCode为0..65535（0不发送按键）。建立UID/MIC RECORDERS/LOOP_BACK策略与AudioTrack后返回 `{"prepared":true,"windowBytes":128000}`；此时尚未按录音键。客户端明确发送文本 `start`，桥接发送可选DOWN，并查询活动录音配置；仅当接收UID的MIC录音未被静音且设备地址等于本次remote submix时，返回 `{"ready":true,"sampleRate":16000,"channels":1,"receiverSession":123}`。准备中只注入静音，不消耗用户录音；无接收端时5秒失败，不用固定等待伪造就绪。客户端首次完整采音帧产生后才连接，空的快速点按不启动目标录音。
 

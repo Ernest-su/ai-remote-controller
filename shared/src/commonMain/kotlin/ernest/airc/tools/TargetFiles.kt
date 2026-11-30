@@ -58,3 +58,7 @@ fun fileLinkError(code: String?): String = when (code) {
     "link_changed" -> "链接目标已变化，请刷新"
     else -> "链接目标暂时不可访问"
 }
+
+
+fun fileTransferSupported(tools: Collection<String>): Boolean =
+    "task.start" in tools && "task.progress" in tools && "task.cancel" in tools

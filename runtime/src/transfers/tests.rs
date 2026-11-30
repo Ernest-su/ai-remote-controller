@@ -287,3 +287,61 @@ async fn interrupted_copy_removes_partial_destination_and_temporary_file() {
     tasks().lock().unwrap().remove(&task.id);
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[tokio::test]
+async fn chunked_overwrite_keeps_changed_targets_and_commits_approved_targets() {
+    let directory =
+        std::env::temp_dir().join(format!("airc-chunk-replace-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir(&directory).unwrap();
+    let target = directory.join("asset.bin");
+    let path = target.to_str().unwrap().trim_start_matches('/');
+    for change_before_commit in [true, false] {
+        std::fs::write(&target, b"original").unwrap();
+        let proposal: serde_json::Value = serde_json::from_str(
+            &crate::file_actions::prepare(
+                "files.prepare_overwrite",
+                &json!({"root":"full","path":path}),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let id = proposal["id"].as_str().unwrap();
+        crate::file_actions::approve(&json!({"id":id}))
+            .await
+            .unwrap();
+        let data = b"updated";
+        let digest = format!("{:x}", Sha256::digest(data));
+        let task = create_at(
+            &json!({"direction":"upload","root":"full","path":path,"sizeBytes":data.len(),"sha256":digest,"overwriteToken":id}),
+            std::path::Path::new("/"),
+        ).unwrap();
+        tasks()
+            .lock()
+            .unwrap()
+            .insert(task.id.clone(), task.clone());
+        let mut headers = axum::http::HeaderMap::new();
+        headers.insert(header::RANGE, "bytes=0-2".parse().unwrap());
+        let first = chunks::upload(
+            Path(task.id.clone()),
+            headers.clone(),
+            Body::from(&data[..3]),
+        )
+        .await;
+        assert_eq!(first.status(), StatusCode::OK);
+        assert_eq!(std::fs::read(&target).unwrap(), b"original");
+        if change_before_commit {
+            std::fs::write(&target, b"independent replacement").unwrap();
+        }
+        headers.insert(header::RANGE, "bytes=3-6".parse().unwrap());
+        let finished = chunks::upload(Path(task.id.clone()), headers, Body::from(&data[3..])).await;
+        if change_before_commit {
+            assert_ne!(finished.status(), StatusCode::OK);
+            assert_eq!(std::fs::read(&target).unwrap(), b"independent replacement");
+        } else {
+            assert_eq!(finished.status(), StatusCode::OK);
+            assert_eq!(std::fs::read(&target).unwrap(), data);
+        }
+        tasks().lock().unwrap().remove(&task.id);
+    }
+    std::fs::remove_dir_all(directory).unwrap();
+}

@@ -13,7 +13,11 @@ import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.*
 
 @Composable
-internal fun FileBrowserScreen(state: RemoteUiState, model: RemoteViewModel, textBackRequest: Int = 0) {
+internal fun FileBrowserScreen(
+    state: RemoteUiState, model: RemoteViewModel, textBackRequest: Int,
+    fileSelectionBack: MutableState<(() -> Unit)?>,
+    sharedFileForm: String?, onSharedFileFormOpened: () -> Unit,
+) {
     val download by model.urlDownloads.state.collectAsState()
     val storage by model.storageAnalysis.state.collectAsState()
     val files by model.files.state.collectAsState()
@@ -32,13 +36,19 @@ internal fun FileBrowserScreen(state: RemoteUiState, model: RemoteViewModel, tex
     var uploadMessage by remember { mutableStateOf<String?>(null) }
     var batchMessage by remember(batch.noticeId) { mutableStateOf<String?>(null) }
     var downloadMessage by remember(transfer.noticeId) { mutableStateOf<String?>(null) }
-    val available = state.connected && !state.busy && "files.list" in state.tools && "files.stat" in state.tools
-    LaunchedEffect(available, files.root) {
+    var requestedFileForm by remember(previewSession) { mutableStateOf<String?>(null) }
+    val available = state.connected && !state.busy && "files.list" in state.tools
+    LaunchedEffect(previewSession, available, files.root) {
         if (available && !files.loaded && !files.loading && files.error == null) model.files.refresh(true)
     }
-    val canTransfer=available && listOf("task.start","task.progress","task.cancel").all { it in state.tools }
+    val canTransfer=available && fileTransferSupported(state.tools)
+    val canPreview = filePreviewSupported(state.tools)
+    val mediaAvailable = available && "media.players" in state.tools && "media.open" in state.tools
+    fun inspectMedia(root: String, path: String) {
+        model.fileMedia.inspect(root, path, mediaAvailable, "media.publish" in state.tools && root != "downloads")
+    }
     fun path(name: String)=listOf(files.path,name).filter{it.isNotEmpty()}.joinToString("/")
-    val uploadLocked = transfer.running || transfer.proposal != null || transfer.readyToSave || batch.running || batch.paused || batch.readyToSave || batch.saving
+    val uploadLocked = uploadSubmissionBlocked(transfer, batch)
     val select=rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if(uris.isNotEmpty()) scope.launch {
             try {
@@ -109,13 +119,13 @@ internal fun FileBrowserScreen(state: RemoteUiState, model: RemoteViewModel, tex
     }
     childPages.SaveableStateProvider("browser") {
     FileBrowserPanel(files, available, { model.files.refresh(available) }, { model.files.parent(available) },
-        { model.files.more(available) }, { model.files.enter(it, available) }, { model.files.inspect(it, available) },
-        selectionBackHandler={ active, cancel -> androidx.activity.compose.BackHandler(active, onBack = cancel) },
+        { model.files.more(available) }, { model.files.enter(it, available) }, { model.files.inspect(it, available && "files.stat" in state.tools) },
+        selectionBackHandler = { active, cancel -> BindFileSelectionBack(fileSelectionBack, active, cancel) },
         taskGroups=fileTaskGroups(batch, transfer, download, storage, apk, installation, media),
-        selectionDeviceKey=state.selected,
+        selectionDeviceKey = previewSession?.let { "${it.deviceId}:${it.generation}" },
         onDownloadSelected={ names, mode -> model.batchTransfers.download(files.root, files.path, names, mode) },
         batchDownloadEnabled=canTransfer && !transfer.running && transfer.proposal == null && !batch.running && !batch.paused && !batch.readyToSave && !batch.saving,
-        onText=if ("files.preview" in state.tools) ({ entry -> model.textFiles.open(files.root, path(entry.name), entry, available, !files.readOnly && listOf("files.prepare_overwrite", "task.start", "task.progress", "task.cancel").all { it in state.tools }) }) else null,
+        onText=if (canPreview) ({ entry -> model.textFiles.open(files.root, path(entry.name), entry, available, !files.readOnly && canTransfer && "files.prepare_overwrite" in state.tools) }) else null,
         onRename=if ("files.rename" in state.tools && !uploadLocked) ({ entry, name -> model.files.rename(entry, name, available && !uploadLocked) }) else null,
         apkInstallationAvailable=available && !apk.busy && !installation.busy && installation.proposal == null && listOf("apps.apk_info", "apps.install", "task.progress", "task.cancel").all { it in state.tools },
         directoryAvailable=available&&!transfer.running,
@@ -123,6 +133,10 @@ internal fun FileBrowserScreen(state: RemoteUiState, model: RemoteViewModel, tex
         onRoot=model.files::selectRoot,
         onNavigate={ model.files.ancestor(it, available) },
         unavailableMessage=if (!state.connected) "设备未连接，连接后即可浏览和管理文件。" else if (state.busy) "设备正在执行操作，请稍后重试。" else "当前服务不支持文件浏览，请更新目标服务。",
+        requestedFileForm = sharedFileForm ?: requestedFileForm,
+        onFileFormOpened = {
+            if (sharedFileForm != null) onSharedFileFormOpened() else requestedFileForm = null
+        },
         operationActive=batch.running || batch.paused || batch.readyToSave || transfer.running || transfer.proposal != null || transfer.readyToSave || installation.busy || installation.proposal != null || apk.busy || download.busy || media.busy || storage.busy,
         operationSection=when {
             batch.running || batch.paused || batch.readyToSave -> "batch"
@@ -138,26 +152,21 @@ internal fun FileBrowserScreen(state: RemoteUiState, model: RemoteViewModel, tex
             storage.report != null || storage.error != null -> "storage"
             else -> "upload"
         },
-        operationNoticeIds=listOfNotNull(batch.noticeId, transfer.noticeId, installation.noticeId, apk.noticeId, download.noticeId, media.noticeId, storage.noticeId),
-        operationMessage=when {
-            batch.running || batch.paused || batch.readyToSave -> "批量传输任务可查看"
-            transfer.proposal != null || installation.proposal != null -> "有文件操作等待确认"
-            download.busy || transfer.running || apk.busy || installation.busy || media.busy || storage.busy -> "文件任务正在进行，可查看进度"
-            transfer.readyToSave -> "文件已下载，可保存到本机"
-            download.error != null || transfer.error != null || apk.error != null || installation.error != null || media.error != null || storage.error != null -> "文件任务遇到问题，请查看详情"
-            download.phase != "idle" || transfer.phase != "idle" || installation.message != null || media.message != null || storage.report != null -> "有文件任务结果可查看"
-            batch.noticeId != null -> "有文件任务结果可查看"
-            else -> null
-        },
+        taskFeedbacks = fileTaskFeedbacks(batch, transfer, download, storage, apk, installation, media),
         onApk=if(available && !apk.busy && "apps.apk_info" in state.tools) ({entry -> model.apkInspection.inspect(files.root,path(entry.name),available)}) else null,
-        onMedia=if(available && "media.players" in state.tools && "media.open" in state.tools) ({entry -> model.fileMedia.inspect(files.root,path(entry.name),available,"media.publish" in state.tools && files.root!="downloads")}) else null,
+        onMedia = if (mediaAvailable) ({ entry -> inspectMedia(files.root, path(entry.name)) }) else null,
         onDelete=if(available && !files.readOnly && !transfer.running && "files.delete" in state.tools) ({entry -> model.transfers.delete(files.root,path(entry.name),entry.kind=="directory" && !entry.isSymbolicLink,available && !files.readOnly) { model.files.refresh(available) } }) else null,
         onDownload=if(canTransfer&&!transfer.running) ({ entry ->
             downloadMessage=null
             model.transfers.download(files.root,path(entry.name),context.externalCacheDir ?: context.cacheDir,canTransfer)
         })else null,
-        thumbnail={entry,modifier -> AndroidFileThumbnail(entry,modifier,thumbnails,files.root,path(entry.name),available && (if(entry.name.endsWith(".apk",true)) "apps.apk_icon" else "files.preview") in state.tools)},
-        previewContent=if("files.preview" in state.tools) ({entry -> AndroidFilePreview(entry,model.filePreviews,files.root,path(entry.name))}) else null,
+        thumbnail = { entry, modifier ->
+            val thumbnailAvailable = if (entry.name.endsWith(".apk", ignoreCase = true)) {
+                "apps.apk_icon" in state.tools
+            } else canPreview
+            AndroidFileThumbnail(entry, modifier, thumbnails, files.root, path(entry.name), available && thumbnailAvailable)
+        },
+        previewContent=if(canPreview) ({entry -> AndroidFilePreview(entry,model.filePreviews,files.root,path(entry.name))}) else null,
         transfer={ requested ->
             val tasksOnly = requested.startsWith("task:")
             val section = requested.removePrefix("task:")
@@ -229,6 +238,12 @@ internal fun FileBrowserScreen(state: RemoteUiState, model: RemoteViewModel, tex
             FileTransferPanel(transfer,files.root,files.path,canTransfer && (section != "upload" || !files.readOnly && !batch.running && !batch.paused && !batch.readyToSave && !batch.saving),{select.launch(arrayOf("*/*"))},
                 {name -> downloadMessage=null;model.transfers.upload(files.root,path(name),canTransfer && !files.readOnly)},model.transfers::cancel,
                 {model.transfers.prepareExport()?.let { save.launch(it) }},onOverwrite={name -> model.transfers.upload(files.root,path(name),canTransfer && !files.readOnly,true)},onConfirm=model.transfers::confirm,operation=section,tasksOnly=true)
+            if (section == "upload") {
+                CompletedUploadPlayerAction(transfer, mediaAvailable, media.busy) { root, path ->
+                    inspectMedia(root, path)
+                    requestedFileForm = "media"
+                }
+            }
             if (section == "download") FileOperationFeedback(section,uploadMessage,batchMessage,downloadMessage)
             }
         })

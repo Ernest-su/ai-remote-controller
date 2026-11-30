@@ -48,6 +48,35 @@ class RuntimeReleaseRepositoryTest {
         }
     }
 
+    @Test fun savedManifestIsVerifiedOfflineBeforeReuse() = runBlocking<Unit> {
+        val (server, client) = server()
+        server.use {
+            val asset = RuntimeAsset("x86_64", "runtime", hash, bytes.size.toLong(), server.url("/binary").toString())
+            val release = RuntimeRelease("0.2.0", 1, listOf(asset))
+            signed(server, release)
+            val url = server.url("/manifest.json").toString()
+            val checkedRepository = repository(temporary.newFolder(), client)
+            val (downloaded, saved) = checkedRepository.signedRelease(url, 1)
+            assertEquals("/manifest.json", server.takeRequest().path)
+            assertEquals("/manifest.json.sig", server.takeRequest().path)
+            assertEquals(2, server.requestCount)
+            val reopened = repository(temporary.newFolder(), client)
+            assertEquals(release, downloaded)
+            assertEquals(release, reopened.verifySavedRelease(saved, 1))
+            val signature = java.util.Base64.getDecoder().decode(saved.signature)
+            signature[0] = (signature[0].toInt() xor 1).toByte()
+            val tampered = saved.copy(signature = java.util.Base64.getEncoder().encodeToString(signature))
+            assertThrows(IllegalStateException::class.java) { reopened.verifySavedRelease(tampered, 1) }
+            assertEquals(2, server.requestCount)
+
+            server.enqueue(MockResponse().setBody(Buffer().write(bytes)))
+            val candidate = reopened.asset(downloaded.selectAsset(listOf("x86_64"))) {}
+            assertArrayEquals(bytes, candidate.readBytes())
+            assertEquals("/binary", server.takeRequest().path)
+            assertEquals(3, server.requestCount)
+        }
+    }
+
     @Test fun verifiesCachesAndRepairsCorruptedDownloads() = runBlocking<Unit> {
         val (server, client) = server()
         try {

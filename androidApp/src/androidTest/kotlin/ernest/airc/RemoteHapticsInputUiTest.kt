@@ -75,13 +75,22 @@ class RemoteHapticsInputUiTest {
         try {
             compose.runOnUiThread { model.discovered(DiscoveredService("Haptics fixture", "127.0.0.1", server.port, emptyMap())) }
             compose.waitUntil(10000) { model.state.value.connected && !model.state.value.busy }
-            val key = if (label == "设备菜单" || label == "主页" || label == "返回") compose.onNodeWithText(label) else compose.onNodeWithContentDescription(label)
+            val key = compose.onNodeWithContentDescription(label)
             key.performScrollTo()
             action(key, observed)
         } finally {
             compose.runOnUiThread { model.disconnect() }
             server.shutdown()
             DeviceStore(compose.activity).remove("haptics-input-fixture")
+        }
+    }
+    @Test fun holdingPowerSendsOneTapAfterRelease() {
+        val requests = CopyOnWriteArrayList<JsonObject>()
+        withRemote("电源", requests) { key, _ ->
+            key.performTouchInput { down(center); advanceEventTime(850); up() }
+            compose.waitUntil(3000) { requests.isNotEmpty() }
+            assertEquals(listOf("power"), requests.map { it.getValue("key").jsonPrimitive.content })
+            assertNull(requests.single()["action"])
         }
     }
     @Test fun menuSendsDownBeforeReleaseAndKeepsTheSameGesture() {

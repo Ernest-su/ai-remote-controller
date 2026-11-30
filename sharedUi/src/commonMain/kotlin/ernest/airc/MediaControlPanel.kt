@@ -16,16 +16,89 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
 
+@Composable
+fun MediaControlPage(
+    controller: MediaControlController,
+    state: MediaControlState,
+    active: Boolean,
+    tools: Collection<String>,
+    connectionKey: String? = null,
+    volumeControls: @Composable () -> Unit = {},
+) {
+    val available = active && "media.status" in tools
+    val playback = state.copy(
+        seekAvailable = state.seekAvailable && "media.seek" in tools,
+        customActionAvailable = state.customActionAvailable && "media.custom_action" in tools,
+        transportAvailable = state.transportAvailable && "media.command" in tools,
+    )
+    MediaControlPanel(
+        playback, available, { controller.refresh(available) }, controller::choose,
+        { controller.seek(it, available && playback.seekAvailable, playback.selected) },
+        { controller.customAction(it, available && playback.customActionAvailable, playback.selected) },
+        { controller.command(it, available && playback.transportAvailable, playback.selected) },
+        volumeControls = volumeControls,
+        connectionKey = connectionKey,
+    )
+}
+
+@Composable
+fun PlaybackVolumeControls(
+    volume: RemoteVolume?,
+    connected: Boolean,
+    setting: Boolean,
+    onSet: (Float) -> Unit,
+    onKey: (String) -> Unit,
+    keysAvailable: Boolean = connected,
+    sliderAvailable: Boolean = connected,
+) {
+    val enabled = connected && keysAvailable && !setting
+    Column(Modifier.fillMaxWidth().testTag("media-volume-controls")) {
+        Text("媒体音量", style = MaterialTheme.typography.bodySmall, color = RemoteColors.Secondary)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+            MediaVolumeKey("mute", "静音", enabled, onKey)
+            MediaVolumeKey("volume_down", "音量 −", enabled, onKey)
+            RemoteVolumeSlider(volume.takeIf { sliderAvailable }, connected && sliderAvailable, onSet, Modifier.weight(1f), setting)
+            MediaVolumeKey("volume_up", "音量 +", enabled, onKey)
+        }
+    }
+}
+
+@Composable
+internal fun MediaVolumeKey(key: String, label: String, enabled: Boolean, onKey: (String) -> Unit) {
+    val icon = when (key) {
+        "mute" -> ManagementIcons.VolumeMute
+        "volume_down" -> ManagementIcons.VolumeDown
+        else -> ManagementIcons.VolumeUp
+    }
+    Box(
+        Modifier.size(48.dp).mirrorControlBacking().remoteKeyInput(key, enabled) { onKey(key) },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, label, Modifier.size(24.dp), tint = if (enabled) RemoteColors.Text else RemoteColors.Disabled)
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun MediaControlPanel(state: MediaControlState, available: Boolean, onRefresh: () -> Unit, onChoose: (MediaSelection) -> Unit,
-    onSeek: (Long) -> Unit, onCustomAction: (String) -> Unit = {}, onCommand: (String) -> Unit = {}, volumeControls: @Composable () -> Unit = {}) {
-    var target by rememberSaveable { mutableStateOf("") }
+    onSeek: (Long) -> Unit, onCustomAction: (String) -> Unit = {}, onCommand: (String) -> Unit = {},
+    connectionKey: String? = null, volumeControls: @Composable () -> Unit = {},
+) {
+    val seekOwner = listOf(connectionKey, state.selected?.packageName, state.selected?.sessionTag)
+    var draftOwner by rememberSaveable { mutableStateOf(seekOwner) }
+    var draft by rememberSaveable { mutableStateOf("") }
+    val target = if (draftOwner == seekOwner) draft else ""
+    LaunchedEffect(seekOwner) {
+        if (draftOwner != seekOwner) {
+            draft = ""
+            draftOwner = seekOwner
+        }
+    }
     var precise by rememberSaveable { mutableStateOf(false) }
     var details by rememberSaveable { mutableStateOf(false) }
-    var choosing by remember { mutableStateOf(false) }
-    var dragging by remember(state.selected) { mutableStateOf<Float?>(null) }
-    var pending by remember(state.selected) { mutableStateOf<Float?>(null) }
+    var choosing by remember(connectionKey) { mutableStateOf(false) }
+    var dragging by remember(seekOwner) { mutableStateOf<Float?>(null) }
+    var pending by remember(seekOwner) { mutableStateOf<Float?>(null) }
     val session = state.sessions.singleOrNull { it.active && it.selection() == state.selected }
     val duration = session?.durationMs?.takeIf { it > 0 }
     val position = session?.positionMs?.takeIf { it >= 0 }
@@ -130,7 +203,7 @@ fun MediaControlPanel(state: MediaControlState, available: Boolean, onRefresh: (
                 if (precise) {
                     val requested = parsePlaybackTime(target)
                     val valid = requested != null && (duration == null || requested <= duration)
-                    OutlinedTextField(target, { target = it }, label = { Text("跳转时间（分:秒）") }, singleLine = true,
+                    OutlinedTextField(target, { draftOwner = seekOwner; draft = it }, label = { Text("跳转时间（分:秒）") }, singleLine = true,
                         isError = target.isNotBlank() && !valid,
                         supportingText = { Text(if (target.isNotBlank() && requested == null) "请输入有效的分:秒或时:分:秒"
                             else if (target.isNotBlank() && !valid) "目标位置不能超过播放器报告时长" else "例如 12:30，也支持 时:分:秒") },
@@ -156,7 +229,7 @@ fun MediaControlPanel(state: MediaControlState, available: Boolean, onRefresh: (
             }
         }
     }
-    if (choosing) AlertDialog(onDismissRequest = { choosing = false }, title = { Text("切换播放器") }, text = {
+    if (choosing) ManagementAlertDialog(onDismissRequest = { choosing = false }, title = { Text("切换播放器") }, text = {
         Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState())) {
             state.sessions.forEach { candidate -> candidate.selection()?.let { selection ->
                 Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(enabled = !state.busy && state.sessions.count { it.selection() == selection } == 1) {

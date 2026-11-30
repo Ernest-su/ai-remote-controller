@@ -25,7 +25,7 @@ class ConnectionStatusUiTest {
             val density = LocalDensity.current
             CompositionLocalProvider(LocalDensity provides Density(density.density,1.5f)) {
                 green = RemoteColors.Brand.toArgb(); red = RemoteColors.Warning.toArgb()
-                Box(Modifier.width(320.dp)) { ConnectionStatusSummary(true,false,false,false,{},message) }
+                Box(Modifier.width(320.dp)) { ConnectionStatusSummary(true, false, false, false, false, {}, message) }
             }
         } }
         repeat(2) {
@@ -51,6 +51,22 @@ class ConnectionStatusUiTest {
             compose.runOnIdle { dark=true }
         }
     }
+    @Test fun manualAndAutomaticAttemptsHaveDistinctStatusAndKeepAnExistingConnectionVisible() {
+        var connected by mutableStateOf(false)
+        var connecting by mutableStateOf(false)
+        var reconnecting by mutableStateOf(false)
+        compose.setContent {
+            RemoteTheme { ConnectionStatusSummary(connected, connecting, reconnecting, false, false, {}) }
+        }
+        compose.onNodeWithContentDescription("遥控服务，未连接").assertExists()
+        compose.runOnIdle { reconnecting = true }
+        compose.onNodeWithContentDescription("遥控服务，自动连接中").assertExists()
+        compose.runOnIdle { connecting = true }
+        compose.onNodeWithContentDescription("遥控服务，连接中").assertExists()
+        compose.runOnIdle { connected = true }
+        compose.onNodeWithContentDescription("遥控服务，已连接").assertExists()
+    }
+
     @Test fun remoteHomeShowsConnectionProgressAndReturnsToPlaybackAfterCancellation() {
         val context = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext
         val server = okhttp3.mockwebserver.MockWebServer().apply {

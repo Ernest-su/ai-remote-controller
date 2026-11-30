@@ -4,17 +4,7 @@ private val mediaJson = kotlinx.serialization.json.Json { ignoreUnknownKeys = tr
 
 fun structuredMediaStatusLabel(payload: String): String {
     val sessions = mediaJson.decodeFromString<MediaSessions>(payload).sessions
-    val session = sessions.firstOrNull { it.active && it.state == 3 }
-        ?: sessions.firstOrNull { it.active } ?: return "暂无媒体播放"
-    val label = when (session.state) {
-        3 -> "正在播放"
-        2 -> "已暂停"
-        1 -> "已停止"
-        6, 8 -> "正在缓冲"
-        7 -> "播放错误"
-        else -> "未播放"
-    }
-    return session.description?.takeIf { it.isNotBlank() }?.let { "$label · $it" } ?: label
+    return mediaPlaybackLabel(sessions)
 }
 
 /** Use reported MediaSession state rather than inferring playback from key presses. */

@@ -1,6 +1,7 @@
 package ernest.ascrcpy.scrcpy
 
 import android.view.Surface
+import ernest.airc.ScrcpySession
 import ernest.ascrcpy.adb.AdbChannel
 import ernest.ascrcpy.adb.AdbClient
 import java.io.Closeable
@@ -41,15 +42,9 @@ class ScrcpyClient(private val adb: AdbClient) : Closeable {
         try {
             mutableState.value = ScrcpyState.InstallingServer
             adb.push(server, serverPath, 0x1A4)
-            val scid = Random.nextInt(1, Int.MAX_VALUE)
+            val session = ScrcpySession(Random.nextInt(1, Int.MAX_VALUE), serverPath)
             mutableState.value = ScrcpyState.StartingServer
-            val command = buildString {
-                append("CLASSPATH=$serverPath app_process / com.genymobile.scrcpy.Server $SERVER_VERSION ")
-                append("scid=${scid.toString(16).padStart(8, '0')} tunnel_forward=true ")
-                append("audio=false video_codec=h264 max_size=${config.maxSize} ")
-                append("video_bit_rate=${config.videoBitRate} max_fps=${config.maxFps} ")
-                append("send_device_meta=false send_dummy_byte=false cleanup=false")
-            }
+            val command = session.launchCommand(config.maxSize, config.videoBitRate, config.maxFps)
             scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
             serverJob = scope!!.launch {
                 var channel: AdbChannel? = null
@@ -74,9 +69,8 @@ class ScrcpyClient(private val adb: AdbClient) : Closeable {
                 }
             }
             mutableState.value = ScrcpyState.ConnectingStreams
-            val socketName = "scrcpy_${scid.toString(16).padStart(8, '0')}"
-            videoChannel = openWithRetry("localabstract:$socketName")
-            controlChannel = openWithRetry("localabstract:$socketName")
+            videoChannel = openWithRetry(session.adbService)
+            controlChannel = openWithRetry(session.adbService)
             controller = ControlMessageWriter(checkNotNull(controlChannel))
             mutableState.value = ScrcpyState.WaitingForVideo
             videoJob = scope!!.launch {
@@ -120,6 +114,10 @@ class ScrcpyClient(private val adb: AdbClient) : Closeable {
         controller?.injectKey(action, keyCode)
     }
 
+    suspend fun releaseTouches() {
+        controller?.releaseTouches()
+    }
+
     fun stop() {
         sessionGeneration++
         stopChannels()
@@ -160,7 +158,4 @@ class ScrcpyClient(private val adb: AdbClient) : Closeable {
 
     suspend fun removeServer() { adb.shell("rm -f -- $serverPath") }
 
-    private companion object {
-        const val SERVER_VERSION = "4.0"
-    }
 }

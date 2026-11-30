@@ -14,16 +14,6 @@ import javax.net.SocketFactory
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
-data class DiscoveredAdbDevice(
-    val host: String,
-    val model: String? = null,
-    val product: String? = null,
-    val device: String? = null,
-    val port: Int = 5555,
-) {
-    val name: String get() = model ?: product ?: device ?: "Android 设备 · $host"
-}
-
 /** Read-only ADB handshake: never sends AUTH, OPEN, pairing or shell requests. */
 object AdbSubnetProbe {
     fun hosts(address: String, prefix: Int): List<String> {
@@ -76,18 +66,25 @@ object AdbSubnetProbe {
     }.getOrNull()
 
     suspend fun scan(hosts: List<String>, ports: List<Int> = listOf(5555),
-                     socketFactory: SocketFactory = SocketFactory.getDefault(), onFound: (DiscoveredAdbDevice) -> Unit) = withContext(Dispatchers.IO) {
+                     socketFactory: SocketFactory = SocketFactory.getDefault(),
+                     savedPorts: Map<String, List<Int>> = emptyMap(),
+                     onFound: (DiscoveredAdbDevice) -> Unit) = withContext(Dispatchers.IO) {
         val permits = Semaphore(24)
         coroutineScope {
-            hosts.map { host -> async {
+            hosts.sortedByDescending { it in savedPorts }.map { host -> async {
                 permits.withPermit {
                     currentCoroutineContext().ensureActive()
-                    val found = ports.firstNotNullOfOrNull { port ->
+                    val remembered = savedPorts[host].orEmpty().distinct()
+                    var foundSaved = false
+                    for (port in (remembered + ports).distinct()) {
                         currentCoroutineContext().ensureActive()
-                        probe(host, port, socketFactory = socketFactory)
+                        if (foundSaved && port !in remembered) break
+                        val found = probe(host, port, socketFactory = socketFactory) ?: continue
+                        currentCoroutineContext().ensureActive()
+                        onFound(found)
+                        if (port !in remembered || remembered.size <= 1) break
+                        foundSaved = true
                     }
-                    currentCoroutineContext().ensureActive()
-                    if (found != null) onFound(found)
                 }
             } }.awaitAll()
         }

@@ -58,13 +58,12 @@ class FilePreviewClient(private val runtime: RuntimeConnection) : AutoCloseable 
         val descriptor = withContext(NonCancellable) {
             json.decodeFromString<FilePreviewResource>(runtime.requestAt(target, "files.preview", buildJsonObject { put("root",root); put("path",path) }))
         }
-        check(descriptor.id.matches(Regex("[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}")) &&
-            descriptor.dataPath == "/media/${descriptor.id}") { "预览资源地址无效" }
+        check(descriptor.hasValidDataPath()) { "预览资源地址无效" }
         val resource = Resource(descriptor, target)
         try {
             currentCoroutineContext().ensureActive()
             runtime.checkTransferTarget(target)
-            check(descriptor.root == root && descriptor.path == path && descriptor.sizeBytes in 0..1024L*1024*1024*1024) { "预览目标响应不匹配" }
+            check(descriptor.matchesTarget(root, path)) { "预览目标响应不匹配" }
             return resource
         } catch (error: Exception) { resource.release(); throw error }
     }

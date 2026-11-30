@@ -6,6 +6,51 @@ import okhttp3.*
 import okhttp3.mockwebserver.*
 import kotlin.test.*
 class SystemActionControllerTest {
+    @Test fun leavingPageRejectsPreparedActionWithoutSubmitting() = runBlocking {
+        val decisions = mutableListOf<Boolean>()
+        val controller = SystemActionController(this, targetForAction = {
+            object : SystemActionTarget {
+                override fun checkCurrent() = Unit
+                override suspend fun request(tool: String, arguments: JsonObject) =
+                    """{"id":"12345678-1234-1234-1234-123456789abc","kind":"system_action","action":"lock","runtimeUid":0,"approvalRequired":true,"connectionMayClose":false,"expiresInSeconds":120}"""
+                override suspend fun approveSystem(arguments: JsonObject): String {
+                    decisions += arguments.getValue("accepted").jsonPrimitive.boolean
+                    return "{}"
+                }
+            }
+        })
+        controller.prepare("lock", true)
+        withTimeout(1000) { controller.state.first { it.proposal != null } }
+        controller.cancelPreparation()
+        controller.confirm(true)
+        yield()
+        assertEquals(listOf(false), decisions)
+        assertFalse(controller.state.value.busy)
+        assertNull(controller.state.value.proposal)
+    }
+
+    @Test fun timedOutSubmissionStillRequiresVerification() = runBlocking {
+        val decisions = mutableListOf<Boolean>()
+        val controller = SystemActionController(this, targetForAction = {
+            object : SystemActionTarget {
+                override fun checkCurrent() = Unit
+                override suspend fun request(tool: String, arguments: JsonObject) =
+                    """{"id":"12345678-1234-1234-1234-123456789abc","kind":"system_action","action":"reboot","runtimeUid":0,"approvalRequired":true,"connectionMayClose":true,"expiresInSeconds":120}"""
+                override suspend fun approveSystem(arguments: JsonObject): String {
+                    decisions += arguments.getValue("accepted").jsonPrimitive.boolean
+                    return withTimeout(1) { awaitCancellation() }
+                }
+            }
+        })
+        controller.prepare("reboot", true)
+        withTimeout(1000) { controller.state.first { it.proposal != null } }
+        controller.confirm(true)
+        val state = withTimeout(1000) { controller.state.first { !it.busy } }
+        assertTrue(state.requiresVerification)
+        assertTrue(state.error.orEmpty().contains("等待提交结果超时"))
+        assertEquals(listOf(true), decisions)
+    }
+
     @Test fun approvalRequiresUserInputAndRejectionNeverSubmitsAccepted():Unit=runBlocking {
         val server=MockWebServer();val runtime=RuntimeConnection();val scope=CoroutineScope(SupervisorJob()+Dispatchers.Default)
         var invalidations=0

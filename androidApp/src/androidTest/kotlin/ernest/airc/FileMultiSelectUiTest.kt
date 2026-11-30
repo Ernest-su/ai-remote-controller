@@ -71,13 +71,13 @@ class FileMultiSelectUiTest {
     @Test fun gridLongPressRestoresSelectionAndNavigationThenRefreshAndBackClearIt() {
         var state by mutableStateOf(FileBrowserState(entries = entries, loaded = true))
         var show by mutableStateOf(true)
-        var device by mutableStateOf("first-tv")
+        var session by mutableStateOf("first-tv:1")
         val restoration = StateRestorationTester(compose)
         restoration.setContent { RemoteTheme {
             val pages = rememberSaveableStateHolder()
             Surface(Modifier.width(320.dp).height(640.dp), color = RemoteColors.Background) {
                 if (show) pages.SaveableStateProvider("files") {
-                    FileBrowserPanel(state, true, {}, {}, {}, {}, {}, onDownloadSelected = { _, _ -> }, selectionDeviceKey = device,
+                    FileBrowserPanel(state, true, {}, {}, {}, {}, {}, onDownloadSelected = { _, _ -> }, selectionDeviceKey = session,
                         selectionBackHandler = { active, cancel -> BackHandler(active, onBack = cancel) })
                 }
             }
@@ -103,7 +103,7 @@ class FileMultiSelectUiTest {
         compose.onNodeWithTag("files-multi-select").assertIsDisplayed()
         compose.onNodeWithTag("files-multi-select").performClick()
         compose.onNodeWithTag("files-multi-select-visible").performClick()
-        compose.runOnIdle { show = false; device = "other-tv" }
+        compose.runOnIdle { show = false; session = "first-tv:2" }
         compose.runOnIdle { show = true }
         compose.onNodeWithTag("files-multi-count").assertDoesNotExist()
     }

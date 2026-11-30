@@ -42,15 +42,33 @@ class NetworkDiagnosticsTest {
         try {
             active.connect(server.hostName, server.port)
             val diagnostic = NetworkDiagnostics(scope)
-            diagnostic.run(server.hostName, server.port, { "UID 2000" }) {
+            diagnostic.run(server.hostName, server.port, { "UID 2000" }) { deviceId ->
+                assertEquals("diagnostic-fixture", deviceId)
                 DiagnosticStage("mDNS", DiagnosticOutcome.PASSED, null, "匹配公告")
             }
             val result = withTimeout(5000) { diagnostic.state.first { !it.running && it.stages.size == 4 } }
+            assertEquals("${server.hostName}:${server.port}", result.target)
             assertTrue(result.stages.all { it.outcome == DiagnosticOutcome.PASSED })
             assertTrue(result.stages.all { it.elapsedMs != null && it.elapsedMs!! >= 0 })
             assertTrue(active.connected.value)
         } finally { active.close(); scope.cancel(); server.shutdown() }
     }
+    @Test fun deviceChangedAfterHttpDoesNotPassWebSocket() = runBlocking {
+        val server = MockWebServer()
+        server.enqueue(MockResponse().setBody("""{"version":"fixture","protocol":1,"deviceId":"first","tools":[]}"""))
+        server.enqueue(MockResponse().setBody("""{"version":"fixture","protocol":1,"deviceId":"replacement","tools":[]}"""))
+        server.start()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val diagnostic = NetworkDiagnostics(scope)
+            diagnostic.run(server.hostName, server.port)
+            val result = withTimeout(5000) { diagnostic.state.first { !it.running && it.stages.size == 4 } }
+            assertEquals(DiagnosticOutcome.PASSED, result.stages.single { it.name == "runtime HTTP" }.outcome)
+            assertEquals(DiagnosticOutcome.FAILED, result.stages.single { it.name == "WebSocket" }.outcome)
+            assertEquals(2, server.requestCount)
+        } finally { scope.cancel(); server.shutdown() }
+    }
+
     @Test fun failedStatusSkipsWebSocketAndDoesNotPretendToTestMdns() = runBlocking {
         val server = MockWebServer(); server.enqueue(MockResponse().setResponseCode(503)); server.start()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)

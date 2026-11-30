@@ -11,7 +11,6 @@ use futures_util::StreamExt;
 use sha2::{Digest, Sha256};
 use std::{
     io::{Seek, SeekFrom},
-    os::fd::AsRawFd,
     sync::atomic::Ordering,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -173,24 +172,7 @@ pub(super) async fn upload_for(task: std::sync::Arc<Transfer>, body: Body) -> Re
             let mut slot = task.destination.lock().unwrap();
             let target = slot.as_mut().context("upload cancelled")?;
             cancelled(&task)?;
-            if target.overwrite {
-                let current=crate::file_actions::metadata(&target.parent,&target.destination)?;
-                if !crate::file_actions::same_optional(target.expected.as_ref(),current.as_ref()) { bail!("target changed after overwrite approval; request a new approval"); }
-            }
-            let result = unsafe {
-                libc::syscall(
-                    libc::SYS_renameat2,
-                    target.parent.as_raw_fd(),
-                    target.temporary.as_ptr(),
-                    target.parent.as_raw_fd(),
-                    target.destination.as_ptr(),
-                    if target.overwrite {0}else{libc::RENAME_NOREPLACE},
-                )
-            };
-            if result != 0 {
-                return Err(std::io::Error::last_os_error().into());
-            }
-            target.committed = true;
+            super::commit::atomic_commit(target)?;
         }
         task.phase("completed");
         Ok::<_, anyhow::Error>(())

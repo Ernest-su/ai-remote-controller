@@ -27,36 +27,34 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.*
 
-internal data class AndroidFileThumbnail(val bitmap: ImageBitmap? = null, val text: String? = null)
-
 internal class AndroidFileThumbnails(private val client: FilePreviewClient) {
-    private val cache = object : LruCache<String, AndroidFileThumbnail>(8*1024*1024) {
-        override fun sizeOf(key: String, value: AndroidFileThumbnail) = value.bitmap?.let { it.width*it.height*4 } ?: (value.text?.length?.times(2) ?: 1)
+    private val cache = object : LruCache<String, FileThumbnailContent>(8*1024*1024) {
+        override fun sizeOf(key: String, value: FileThumbnailContent) = value.bitmap?.let { it.width*it.height*4 } ?: (value.text?.length?.times(2) ?: 1)
     }
     fun cached(path: String) = cache.get(path)
-    suspend fun load(root: String, path: String, kind: FilePreviewKind, apk: Boolean = false): AndroidFileThumbnail = client.withThumbnailPermit {
+    suspend fun load(root: String, path: String, kind: FilePreviewKind, apk: Boolean = false): FileThumbnailContent = client.withThumbnailPermit {
         cache.get(path)?.let { return@withThumbnailPermit it }
         if(apk) return@withThumbnailPermit withContext(Dispatchers.IO) {
-            AndroidFileThumbnail(bitmap=decodePreviewBitmap(client.apkIcon(root,path),160)).also {cache.put(path,it)}
+            FileThumbnailContent(bitmap=decodePreviewBitmap(client.apkIcon(root,path),160)).also {cache.put(path,it)}
         }
         val resource = client.open(root,path)
         try {
             val result = withContext(Dispatchers.IO) {
                 try {
                     when(kind) {
-                        FilePreviewKind.IMAGE -> AndroidFileThumbnail(bitmap=decodePreviewBitmap(resource.read(16*1024*1024),160))
-                        FilePreviewKind.TEXT -> AndroidFileThumbnail(text=decodeFilePreviewText(resource.read(2048,true)).text.take(300))
+                        FilePreviewKind.IMAGE -> FileThumbnailContent(bitmap=decodePreviewBitmap(resource.read(16*1024*1024),160))
+                        FilePreviewKind.TEXT -> FileThumbnailContent(text=decodeFilePreviewText(resource.read(2048,true)).text.take(300))
                         FilePreviewKind.VIDEO, FilePreviewKind.AUDIO -> {
                             val retriever=MediaMetadataRetriever()
                             try {
                                 retriever.setDataSource(resource.url, emptyMap())
-                                if(kind==FilePreviewKind.VIDEO) AndroidFileThumbnail(bitmap=retriever.getScaledFrameAtTime(0,MediaMetadataRetriever.OPTION_CLOSEST_SYNC,160,160)?.asImageBitmap())
-                                else AndroidFileThumbnail(bitmap=retriever.embeddedPicture?.takeIf {it.size<=16*1024*1024}?.let {decodePreviewBitmap(it,160)})
+                                if(kind==FilePreviewKind.VIDEO) FileThumbnailContent(bitmap=retriever.getScaledFrameAtTime(0,MediaMetadataRetriever.OPTION_CLOSEST_SYNC,160,160)?.asImageBitmap())
+                                else FileThumbnailContent(bitmap=retriever.embeddedPicture?.takeIf {it.size<=16*1024*1024}?.let {decodePreviewBitmap(it,160)})
                             } finally { retriever.release() }
                         }
                     }
                 } catch(e:CancellationException) {throw e}
-                catch(_:Exception) { AndroidFileThumbnail() }
+                catch(_:Exception) { FileThumbnailContent() }
             }
             currentCoroutineContext().ensureActive()
             resource.checkCurrent()
@@ -76,15 +74,12 @@ internal fun decodePreviewBitmap(bytes: ByteArray, maximum: Int): ImageBitmap? {
 }
 
 @Composable
-internal fun AndroidFileThumbnail(entry: TargetFileEntry, modifier: Modifier, thumbnails: AndroidFileThumbnails, root: String, path: String, available: Boolean) {
-    val apk=entry.kind=="file" && entry.name.endsWith(".apk",true)
-    val kind=filePreviewKind(entry) ?: if(apk) FilePreviewKind.IMAGE else return
-    var result by remember(thumbnails,path) {mutableStateOf(thumbnails.cached(path))}
-    LaunchedEffect(thumbnails,path,available) {
-        if(available && result==null) try {result=thumbnails.load(root,path,kind,apk)} catch(e:CancellationException){throw e} catch(_:Exception) { }
-    }
-    FileThumbnail(kind,result?.bitmap,result?.text,modifier,apk)
-}
+internal fun AndroidFileThumbnail(
+    entry: TargetFileEntry, modifier: Modifier, thumbnails: AndroidFileThumbnails,
+    root: String, path: String, available: Boolean,
+) = FileEntryThumbnail(entry, modifier, thumbnails, path, available,
+    cached = { thumbnails.cached(path) },
+) { kind, apk -> thumbnails.load(root, path, kind, apk) }
 
 @Composable
 internal fun AndroidFilePreview(entry: TargetFileEntry, client: FilePreviewClient, root: String, path: String) {
@@ -133,7 +128,6 @@ internal fun AndroidFilePlayer(resource: FilePreviewClient.Resource, video: Bool
     var playing by remember(resource) {mutableStateOf(false)}
     var position by remember(resource) {mutableLongStateOf(0L)}
     var duration by remember(resource) {mutableLongStateOf(0L)}
-    var seek by remember(resource) {mutableStateOf<Float?>(null)}
     DisposableEffect(player,owner) {
         val listener=object:Player.Listener {
             override fun onIsPlayingChanged(isPlaying:Boolean) {playing=isPlaying}
@@ -154,13 +148,22 @@ internal fun AndroidFilePlayer(resource: FilePreviewClient.Resource, video: Bool
         }
     }
     if(video) AndroidView(factory={PlayerView(it).apply {this.player=player;useController=false}},update={it.keepScreenOn=playing},modifier=Modifier.fillMaxWidth().height(RemoteDimensions.FilePreviewHeight).testTag("file-video-preview"),onRelease={it.player=null})
-    Text(if(video) "在主控设备播放视频" else "在主控设备播放音频",style=MaterialTheme.typography.bodyMedium)
-    error?.let {Text(it,color=RemoteColors.Warning)}
-    Slider(value=seek ?: if(duration>0) position.toFloat()/duration else 0f,onValueChange={seek=it},onValueChangeFinished={seek?.let {player.seekTo((duration*it).toLong())};seek=null},enabled=ready && duration>0,modifier=Modifier.heightIn(min=48.dp).testTag("file-player-seek"))
-    Text("${previewTime(position)} / ${previewTime(duration)}",style=MaterialTheme.typography.bodySmall)
-    Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-        TextButton({if(player.isPlaying) player.pause() else {if(player.playbackState==Player.STATE_ENDED)player.seekTo(0);player.play()}},enabled=ready && error==null,modifier=Modifier.heightIn(min=48.dp).testTag("file-player-toggle")) {Text(if(playing) "暂停" else "播放")}
-        TextButton({player.pause();player.seekTo(0)},enabled=ready,modifier=Modifier.heightIn(min=48.dp)) {Text("停止")}
+    key(resource) {
+        FilePlaybackControls(
+            video, ready, playing, position, duration, error,
+            onTogglePlay = {
+                if (player.isPlaying) {
+                    player.pause()
+                } else {
+                    if (player.playbackState == Player.STATE_ENDED) player.seekTo(0)
+                    player.play()
+                }
+            },
+            onStop = {
+                player.pause()
+                player.seekTo(0)
+            },
+            onSeek = player::seekTo,
+        )
     }
 }
-private fun previewTime(ms:Long)="${ms/60000}:${(ms/1000%60).toString().padStart(2,'0')}"

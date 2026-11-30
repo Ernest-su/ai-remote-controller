@@ -8,6 +8,15 @@ fun validatedDeviceName(value: String): String = value.trim().also {
 
 val RememberedDevice.visibleName: String get() = displayName ?: name
 
+val RememberedDevice.hasAdbManagementEndpoint: Boolean
+    get() = !host.isNullOrBlank() && (adbPort?.let { it in 1..65535 } == true || !wirelessGuid.isNullOrBlank())
+
+fun savedDiagnosticDevice(devices: List<RememberedDevice>, preferredId: String?): RememberedDevice? {
+    val candidates = devices.filter { !it.host.isNullOrBlank() && (it.runtimePort ?: 0) in 1..65535 }
+    return candidates.firstOrNull { it.id == preferredId }
+        ?: candidates.maxByOrNull { it.lastConnectedAt }
+}
+
 fun renameDevice(history: List<RememberedDevice>, id: String, name: String): List<RememberedDevice> {
     val normalized = validatedDeviceName(name)
     require(history.any { it.id == id }) { "设备记录已不存在" }

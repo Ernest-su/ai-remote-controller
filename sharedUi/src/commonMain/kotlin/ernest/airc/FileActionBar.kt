@@ -28,7 +28,7 @@ internal fun FileActionBar(actions: List<FileBarAction>) {
             }
             if (overflow.isNotEmpty()) Box {
                 ManagementIconButton(ManagementIcons.More, "更多文件操作", tag = "files-overflow") { expanded = true }
-                DropdownMenu(expanded, { expanded = false }, modifier = Modifier.testTag("files-overflow-menu")) {
+                ManagementDropdownMenu(expanded, { expanded = false }, modifier = Modifier.testTag("files-overflow-menu")) {
                     overflow.forEach { item ->
                         DropdownMenuItem(text = { Text(item.label) }, leadingIcon = { Icon(item.icon, null, tint = if (item.danger) RemoteColors.Warning else RemoteColors.Action) },
                             enabled = item.enabled, modifier = Modifier.heightIn(min = 48.dp).testTag(item.tag),

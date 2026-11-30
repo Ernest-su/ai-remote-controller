@@ -7,6 +7,14 @@ import org.junit.Test
 class LanConnectionTest {
     private val target = ManualConnectionTarget("192.0.2.15", 5555, 9876)
 
+    @Test fun differentDeviceStopsBeforeDeployment() = runBlocking {
+        val failure = runCatching {
+            connectLanOrDeploy(target, { throw RuntimeDeviceChanged() }, { fail("unexpected deployment") },
+                { fail("unexpected progress") }, { fail("unexpected manual connection") })
+        }.exceptionOrNull()
+        assertTrue(failure is RuntimeDeviceChanged)
+    }
+
     @Test fun healthyServiceDoesNotDeployOrRequestManualConnection() = runBlocking {
         connectLanOrDeploy(target, {}, { fail("unexpected deployment") },
             { fail("unexpected progress") }, { fail("unexpected manual connection") })
@@ -78,6 +86,32 @@ class LanConnectionTest {
                 { error("ADB authorization denied") }, {}, { manual = it })
         } }
         assertEquals(target, manual)
+    }
+
+    @Test fun staleDiscoveredAdbPortFallsBackToSavedPort() = runBlocking {
+        val attempts = mutableListOf<Int>()
+        val selected = connectTcpRecovery(tcpAdbRecoveryPorts(15555, 16666)) { port ->
+            attempts += port
+            if (port == 15555) error("connection refused")
+            port
+        }
+        assertEquals(16666, selected)
+        assertEquals(listOf(15555, 16666), attempts)
+        assertEquals(listOf(15555, 5555), tcpAdbRecoveryPorts(15555, 15555))
+    }
+
+    @Test fun cancellationWhileConnectingDoesNotTryTheNextPort() = runBlocking {
+        val started = CompletableDeferred<Unit>()
+        val job = launch {
+            connectTcpRecovery(tcpAdbRecoveryPorts(15555, null)) { port ->
+                assertEquals(15555, port)
+                started.complete(Unit)
+                awaitCancellation()
+            }
+        }
+        started.await()
+        job.cancelAndJoin()
+        assertTrue(job.isCancelled)
     }
 
 }

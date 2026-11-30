@@ -21,6 +21,39 @@ import org.junit.Test
 
 class FileEditingUiTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test fun transferRestrictionsLeaveBrowsingAvailable() {
+        val directory = TargetFileEntry("nested", "directory")
+        val file = TargetFileEntry("upload-target.txt", "file")
+        val files = FileBrowserState(loaded = true, entries = listOf(directory, file))
+        var uploading by mutableStateOf(false)
+        var opened: TargetFileEntry? = null
+        val backStack = ManagementBackStack()
+        compose.setContent {
+            RemoteTheme { CompositionLocalProvider(LocalManagementBackStack provides backStack) {
+                FileBrowserPanel(files, true, {}, {}, {}, { opened = it }, {},
+                    directoryAvailable = !uploading,
+                    onCreateDirectory = { error("Unexpected directory creation") },
+                    onRename = if (uploading) null else { _, _ -> error("Unexpected rename") },
+                    onDelete = if (uploading) null else { _ -> error("Unexpected deletion") },
+                )
+            } }
+        }
+        compose.onNodeWithTag("files-create-directory").assertIsEnabled()
+        compose.runOnIdle { uploading = true }
+        compose.onNodeWithTag("files-create-directory").assertIsNotEnabled()
+        compose.onNodeWithTag("file-more-upload-target.txt").performScrollTo().performClick()
+        compose.onNodeWithText("重命名").assertDoesNotExist()
+        compose.onNodeWithText("删除").assertDoesNotExist()
+        compose.onNodeWithText("查看属性").assertIsEnabled()
+        compose.runOnIdle { assertTrue(backStack.dismissTop()) }
+        compose.onNodeWithText("查看属性").assertDoesNotExist()
+        compose.runOnIdle { assertFalse(backStack.dismissTop()) }
+        compose.onNodeWithText("nested").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(directory, opened); uploading = false }
+        compose.onNodeWithTag("files-create-directory").assertIsEnabled()
+    }
+
     @Test fun renameValidatesRestoresAndKeepsErrorsUntilSuccessfulRefresh() {
         var files by mutableStateOf(FileBrowserState(loaded = true, entries = listOf(TargetFileEntry("old.txt", "file"), TargetFileEntry("taken.txt", "file"))))
         var calls = 0
@@ -46,6 +79,29 @@ class FileEditingUiTest {
         compose.onAllNodesWithText("重命名").filter(hasClickAction()).onFirst().performClick()
         compose.onNodeWithTag("files-rename-dialog").assertDoesNotExist()
         compose.onNodeWithText("new.txt").assertExists()
+    }
+
+    @Test fun fileBrowserBackClosesPreviewAndRenameWithoutLeavingDirectory() {
+        val fileBack = mutableStateOf<(() -> Unit)?>(null)
+        val files = FileBrowserState(loaded = true, path = "nested", entries = listOf(TargetFileEntry("photo.png", "file")))
+        compose.setContent {
+            RemoteTheme {
+                FileBrowserPanel(files, true, {}, {}, {}, {}, {}, onRename = { _, _ -> error("Unexpected rename") },
+                    selectionBackHandler = { active, cancel -> BindFileSelectionBack(fileBack, active, cancel) },
+                    previewContent = { Text("Fixture image") })
+            }
+        }
+        compose.onNodeWithText("photo.png").performScrollTo().performClick()
+        compose.onNodeWithTag("files-preview-dialog").assertExists()
+        compose.runOnIdle { checkNotNull(fileBack.value).invoke() }
+        compose.onNodeWithTag("files-preview-dialog").assertDoesNotExist()
+        compose.onNodeWithTag("file-more-photo.png").performScrollTo().performClick()
+        compose.onNodeWithText("重命名").performClick()
+        compose.onNodeWithTag("files-rename-name").performTextReplacement("draft.png")
+        compose.runOnIdle { checkNotNull(fileBack.value).invoke() }
+        compose.onNodeWithTag("files-rename-dialog").assertDoesNotExist()
+        compose.onNodeWithText("photo.png").assertExists()
+        compose.onNodeWithText("nested").assertExists()
     }
 
     @Test fun unknownFileTextEditingRestoresAndRequiresExplicitSaveOrDiscard() {

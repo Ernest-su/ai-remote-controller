@@ -16,9 +16,9 @@ fun DesktopApplicationDetails(packageName: String, state: DesktopState, controll
     }
     DisposableEffect(packageName) {
         onDispose {
-            controller.appControl.confirm(false)
-            controller.appCache.confirm(false)
-            controller.appManagement.confirm(false)
+            controller.appControl.dismissPending()
+            controller.appCache.dismissPending()
+            controller.appManagement.dismissPending()
         }
     }
     AppDetailsPanel(packageName, control, state.connected, state.tools, otherBusy,

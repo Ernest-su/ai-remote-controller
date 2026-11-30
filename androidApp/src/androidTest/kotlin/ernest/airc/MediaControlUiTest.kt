@@ -35,6 +35,77 @@ class MediaControlUiTest {
     private val player = MediaSession("com.test.music", true, 2, 17000, 247000, seekSupported = true,
         description = "Hope (希望)", sessionTag = "fixture", appName = "音乐播放器", artist = "示例歌手", actions = 310)
 
+    @Test fun sessionActionsRequireMatchingServiceTools() {
+        val session = player.copy(customActions = listOf(MediaCustomAction("fixture-action", "播放器操作")))
+        val state = MediaControlState(listOf(session), session.selection(), seekAvailable = true,
+            loaded = true, transportAvailable = true, customActionAvailable = true)
+        var tools by mutableStateOf(listOf("media.status"))
+        compose.setContent {
+            val scope = rememberCoroutineScope()
+            val controller = remember(scope) { MediaControlController(scope) { _, _ -> error("无测试设备请求") } }
+            RemoteTheme {
+                MediaControlPage(controller, state, true, tools)
+            }
+        }
+        compose.onNodeWithText("Hope (希望)").assertIsDisplayed()
+        compose.onNodeWithText("前进 10 秒").performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithText("播放器操作").assertDoesNotExist()
+        compose.onNodeWithTag("media-command-play").assertIsNotEnabled()
+        compose.runOnIdle { tools = tools + listOf("media.seek", "media.custom_action", "media.command") }
+        compose.onNodeWithTag("media-command-play").assertIsEnabled()
+        compose.onNodeWithText("前进 10 秒").performScrollTo().assertIsEnabled()
+        compose.onNodeWithText("播放器操作").performScrollTo().assertIsEnabled()
+    }
+
+    @Test fun returningToPlaybackRestoresDraftAndDetailsWithoutSeeking() {
+        val state = MediaControlState(listOf(player), player.selection(), seekAvailable = true, loaded = true)
+        var playbackVisible by mutableStateOf(true)
+        var connectionKey by mutableStateOf("first:1")
+        compose.setContent {
+            val pages = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+            RemoteTheme {
+                if (playbackVisible) pages.SaveableStateProvider(RemotePage.MEDIA_CONTROL.name) {
+                    MediaControlPanel(state, true, {}, {}, { error("Unexpected seek") }, connectionKey = connectionKey)
+                } else DevicesPage {}
+            }
+        }
+        compose.onNodeWithTag("media-precise-toggle").performScrollTo().performClick()
+        val position = compose.onNodeWithTag("media-seek-position")
+        position.performScrollTo().performTextInput("0:24")
+        compose.onNodeWithText("播放器详情").performScrollTo().performClick()
+        compose.runOnIdle { playbackVisible = false }
+        compose.onNodeWithTag("devices-page").assertExists()
+        compose.runOnIdle { playbackVisible = true }
+        position.performScrollTo().assertTextContains("0:24")
+        compose.onNodeWithText("收起播放器详情").performScrollTo().assertIsDisplayed()
+        compose.runOnIdle { playbackVisible = false }
+        compose.onNodeWithTag("devices-page").assertExists()
+        compose.runOnIdle {
+            connectionKey = "second:2"
+            playbackVisible = true
+        }
+        position.performScrollTo().assert(!hasText("0:24"))
+        compose.onNodeWithText("跳转").performScrollTo().assertIsNotEnabled()
+    }
+
+    @Test fun volumeKeysStillWorkWhenAbsoluteVolumeIsUnavailable() {
+        var connected by mutableStateOf(true)
+        val commands = mutableListOf<String>()
+        compose.setContent {
+            RemoteTheme {
+                PlaybackVolumeControls(null, connected, false, {}, { commands += it },
+                    keysAvailable = true, sliderAvailable = false)
+            }
+        }
+        compose.onNodeWithTag("remote-volume-slider").assertIsNotEnabled()
+        compose.onNodeWithContentDescription("静音").assertIsEnabled().performClick()
+        compose.runOnIdle {
+            assertEquals(listOf("mute"), commands)
+            connected = false
+        }
+        compose.onNodeWithContentDescription("静音").assertIsNotEnabled()
+    }
+
     @Test fun quietUpdatesKeepControlsStableAndPrecisionDraftSurvivesRestore() {
         var state by mutableStateOf(MediaControlState(listOf(player), player.selection(), seekAvailable = true,
             loaded = true, transportAvailable = true))

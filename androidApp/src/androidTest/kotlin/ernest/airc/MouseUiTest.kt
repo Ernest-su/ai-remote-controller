@@ -117,12 +117,25 @@ class MouseUiTest {
         compose.runOnIdle { visible = false }
         compose.waitUntil(5000) { events.count { it.startsWith("close:") } == 5 }
     }
-    @Test fun noGyroDisablesActionsAndExplainsReason() {
-        compose.setContent { RemoteTheme {
-            MousePanel(MouseState(),false,false,true,2f,{},{_,_->},{})
-        } }
+    @Test fun touchPointerWorksWithoutGyroAndDisablesOffline() {
+        var connected by mutableStateOf(true)
+        val moves = mutableListOf<Float>()
+        compose.setContent {
+            RemoteTheme {
+                MousePanel(
+                    MouseState(running = true), connected, false, connected, 2f, {}, { _, _ -> }, {},
+                    move = { dx, _ -> moves += dx },
+                )
+            }
+        }
+        val pad = compose.onNodeWithTag("mouse-motion-pad")
+        pad.performScrollTo().assertIsEnabled().performTouchInput { swipeRight() }
+        compose.onNodeWithTag("mouse-button-1").assertIsEnabled()
+        compose.runOnIdle {
+            assertTrue(moves.sum() > 0)
+            connected = false
+        }
+        pad.assertIsNotEnabled()
         compose.onNodeWithTag("mouse-button-1").assertIsNotEnabled()
-        compose.onNodeWithTag("mouse-session").assertDoesNotExist()
-        compose.onNodeWithText("此手机没有陀螺仪，无法使用空中鼠标。").assertIsDisplayed()
     }
 }

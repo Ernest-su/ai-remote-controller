@@ -37,13 +37,26 @@ class MirrorFloatingDragUiTest {
         val layout = compose.onNodeWithTag("mirror-remote-layout")
         val close = compose.onNodeWithTag("mirror-close-remote")
         val handle = compose.onNodeWithContentDescription("拖动悬浮遥控").assertHeightIsEqualTo(48.dp)
+        val originalTop = panel.fetchSemanticsNode().boundsInRoot.top
+        val step = with(compose.density) { RemoteDimensions.MirrorRemoteMoveStep.toPx() }
+        handle.performClick()
+        compose.onNodeWithText("向下移动").performClick()
+        assertEquals(originalTop + step, panel.fetchSemanticsNode().boundsInRoot.top, 1f)
+        compose.onNodeWithText("向下移动").assertDoesNotExist()
+        handle.performClick()
+        compose.onNodeWithText("向上移动").performClick()
+        assertEquals(originalTop, panel.fetchSemanticsNode().boundsInRoot.top, 1f)
+        val freeDrag = with(compose.density) {
+            val distance = (RemoteDimensions.FloatingRemoteSnapDistance + 8.dp).toPx()
+            Offset(distance, distance)
+        }
         // Natural continuous movement starts immediately, without a synthetic stationary long press.
         fun dragHandle(duration: Long) {
             val before = panel.fetchSemanticsNode().boundsInRoot
-            handle.performTouchInput { swipe(center, center + Offset(60f, 40f), durationMillis = duration) }
+            handle.performTouchInput { swipe(center, center + freeDrag, durationMillis = duration) }
             val after = panel.fetchSemanticsNode().boundsInRoot
-            assertEquals("Every horizontal movement must be applied once", before.left + 60f, after.left, 1f)
-            assertEquals("Every vertical movement must be applied once", before.top + 40f, after.top, 1f)
+            assertEquals("Every horizontal movement must be applied once", before.left + freeDrag.x, after.left, 1f)
+            assertEquals("Every vertical movement must be applied once", before.top + freeDrag.y, after.top, 1f)
         }
         dragHandle(200)
         dragHandle(1000) // Also cover slow movement across the parent's long-press threshold.
@@ -89,16 +102,34 @@ class MirrorFloatingDragUiTest {
         compose.onNodeWithTag("mirror-scaled-remote").assertExists()
         inside()
         val beforeFullDrag = panel.fetchSemanticsNode().boundsInRoot
-        handle.performTouchInput { swipe(center, center - Offset(60f, 40f), durationMillis = 300) }
+        handle.performTouchInput { swipe(center, center - freeDrag, durationMillis = 300) }
         val afterFullDrag = panel.fetchSemanticsNode().boundsInRoot
-        assertEquals(beforeFullDrag.left - 60f, afterFullDrag.left, 1f)
+        assertEquals(beforeFullDrag.left - freeDrag.x, afterFullDrag.left, 1f)
         // Full layout can fill the viewport vertically; dragging still respects the top boundary.
         val rootTop = compose.onRoot().fetchSemanticsNode().boundsInRoot.top
-        assertEquals((beforeFullDrag.top - 40f).coerceAtLeast(rootTop), afterFullDrag.top, 1f)
+        assertEquals((beforeFullDrag.top - freeDrag.y).coerceAtLeast(rootTop), afterFullDrag.top, 1f)
         inside()
         layout.performClick().assertContentDescriptionEquals("切换为完整遥控")
         close.performClick()
         compose.runOnIdle { assertEquals(1, closes) }
+    }
+
+    @Test fun layoutSwitchAndCloseReleaseHeldKeysBeforeChangingThePanel() {
+        val actions = mutableListOf<String>()
+        var compact by mutableStateOf(true)
+        var open by mutableStateOf(true)
+        compose.setContent { RemoteTheme {
+            if (open) MirrorFloatingRemoteHeader(compact, Modifier, {},
+                onToggle = { actions += "toggle"; compact = !compact },
+                onClose = { actions += "close"; open = false },
+                releaseKeys = { actions += "release" },
+                layoutIcon = {},
+            )
+        } }
+        compose.onNodeWithTag("mirror-remote-layout").performClick()
+        compose.onNodeWithTag("mirror-close-remote").performClick()
+        compose.runOnIdle { assertEquals(listOf("release", "toggle", "release", "close"), actions) }
+        compose.onNodeWithTag("mirror-remote-layout").assertDoesNotExist()
     }
 
     @Test fun heldKeyAndEditorBecomeDragsWithoutLeakingNewPressesOrClicks() {

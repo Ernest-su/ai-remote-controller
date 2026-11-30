@@ -10,9 +10,5 @@ fun canonicalModelUrl(value: String): String {
     return url.toString().trimEnd('/')
 }
 
-fun ModelProfile.validated(requireModel: Boolean = false): ModelProfile {
-    require(apiKey.isNotBlank() && apiKey.length <= 8192 && apiKey.none { it.isISOControl() }) { "请输入有效的 API Key" }
-    require(model.length <= 256 && model.none { it.isISOControl() }) { "模型名称无效" }
-    if (requireModel) require(model.isNotBlank()) { "请选择或输入模型名称" }
-    return copy(baseUrl = canonicalModelUrl(baseUrl), apiKey = apiKey.trim(), model = model.trim())
-}
+fun ModelProfile.validated(requireModel: Boolean = false): ModelProfile =
+    validated(::canonicalModelUrl, requireModel)

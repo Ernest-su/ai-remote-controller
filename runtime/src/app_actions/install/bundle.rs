@@ -123,6 +123,8 @@ mod tests {
             version_code: 1,
             version_name: None,
             split: split.map(String::from),
+            min_sdk: Some(24),
+            abis: vec!["universal".into()],
             size_bytes: 10,
             sha256: "a".repeat(64),
             signatures: vec![],

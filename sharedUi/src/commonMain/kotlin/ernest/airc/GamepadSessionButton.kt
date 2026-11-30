@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -49,12 +48,16 @@ fun GamepadSessionButton(state: VirtualGamepadState, available: Boolean, onStart
 fun GamepadTypeSelector(state: VirtualGamepadState, onSelect: (GamepadType) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     Box {
-        TextButton(onClick = { expanded = true }, modifier = Modifier.heightIn(min = 48.dp)
+        IconButton(onClick = { expanded = true }, modifier = Modifier.size(48.dp)
             .testTag("gamepad-type-selector").semantics {
                 contentDescription = "选择手柄类型"
                 stateDescription = state.type.label
-            }) { Text(state.type.shortLabel, color = RemoteColors.Action) }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            }) {
+            CompositionLocalProvider(LocalContentColor provides RemoteColors.Action) {
+                Box(Modifier.size(24.dp)) { RemoteCommonFeatureIcon(RemotePage.GAMEPAD) }
+            }
+        }
+        ManagementDropdownMenu(expanded = expanded, onDismiss = { expanded = false }) {
             GamepadType.entries.forEach { type ->
                 DropdownMenuItem(text = { Text(type.label) }, modifier = Modifier
                     .testTag("gamepad-type-${type.name}").semantics { selected = state.type == type },

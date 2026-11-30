@@ -11,6 +11,7 @@ android {
 kotlin { jvmToolchain(17) }
 dependencies {
     api(libs.adb)
+    implementation(project(":shared"))
     implementation(libs.coroutines.android)
     testImplementation(libs.junit)
 }

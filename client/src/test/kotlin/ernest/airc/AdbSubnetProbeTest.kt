@@ -44,7 +44,7 @@ class AdbSubnetProbeTest {
             .putInt(command).putInt(arg0).putInt(arg1).putInt(body.size)
             .putInt(body.sumOf { it.toInt() and 255 }).putInt(command.inv()).put(body).array()
 
-    @Test fun scanTriesAlternatePortAndPreservesEndpoint() = kotlinx.coroutines.runBlocking {
+    @Test fun scansSavedAlternatePortOnlyForTheMatchingHost() = kotlinx.coroutines.runBlocking {
         ServerSocket(0).use { server ->
             val closedPort = ServerSocket(0).use { it.localPort }
             val response = packet(0x4e584e43, 0x01000000, 4096, "device::ro.product.model=Box\u0000".toByteArray())
@@ -57,13 +57,45 @@ class AdbSubnetProbeTest {
                 }
             }
             val found = mutableListOf<DiscoveredAdbDevice>()
-            AdbSubnetProbe.scan(listOf("127.0.0.1"), listOf(closedPort, server.localPort)) { found += it }
+            AdbSubnetProbe.scan(
+                listOf("127.0.0.2", "127.0.0.1"), listOf(closedPort),
+                savedPorts = mapOf("127.0.0.1" to listOf(closedPort, server.localPort)),
+            ) { synchronized(found) { found += it } }
             request.get(2, TimeUnit.SECONDS)
             assertEquals(1, found.size)
+            assertEquals("127.0.0.1", found.single().host)
             assertEquals(server.localPort, found.single().port)
             assertEquals("Box", found.single().name)
         }
     }
+    @Test fun reportsBothResponsiveSavedPortsAtTheSameAddress() = kotlinx.coroutines.runBlocking {
+        ServerSocket(0).use { first ->
+            ServerSocket(0).use { second ->
+                val servers = listOf(first, second)
+                val response = packet(0x4e584e43, 0x01000000, 4096, "device::\u0000".toByteArray())
+                val requests = servers.map { server ->
+                    server.soTimeout = 3000
+                    CompletableFuture.runAsync {
+                        server.accept().use { socket ->
+                            socket.soTimeout = 3000
+                            val input = java.io.DataInputStream(socket.getInputStream())
+                            val header = ByteArray(24).also { input.readFully(it) }
+                            input.readFully(ByteArray(ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN).getInt(12)))
+                            socket.getOutputStream().write(response)
+                        }
+                    }
+                }
+                val ports = servers.map { it.localPort }
+                val found = mutableListOf<DiscoveredAdbDevice>()
+                AdbSubnetProbe.scan(listOf("127.0.0.1"), emptyList(), savedPorts = mapOf("127.0.0.1" to ports)) {
+                    found += it
+                }
+                assertEquals(ports, found.map { it.port })
+                requests.forEach { it.get(3, TimeUnit.SECONDS) }
+            }
+        }
+    }
+
     @Test fun acceptsAdbConnectionAndAuthorizationToken() {
         assertNotNull(probe(packet(0x4e584e43, 0x01000000, 4096, "device::ro.product.model=TV\u0000".toByteArray())))
         assertNotNull(probe(packet(0x48545541, 1, 0, ByteArray(20) { it.toByte() })))

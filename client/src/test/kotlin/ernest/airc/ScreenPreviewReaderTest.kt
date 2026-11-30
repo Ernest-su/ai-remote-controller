@@ -23,6 +23,19 @@ class ScreenPreviewReaderTest {
         ScreenPreviewReader.read(stream.inputStream(),descriptor,frames::add)
         assertEquals(listOf(2,1),frames.map { it.width }); assertEquals(listOf(1L,2L),frames.map { it.sequence })
     }
+    @Test fun incrementalDecoderHandlesFramesSplitAcrossTransportChunks() {
+        val stream = "AIRCPRV1".encodeToByteArray() + record(1, 2, 1, png(2, 1)) + record(1, 0, 0, byteArrayOf())
+        val frames = mutableListOf<ScreenPreviewFrame>()
+        val decoder = ScreenPreviewFraming(descriptor, frames::add)
+        for (byte in stream.dropLast(1)) decoder.accept(byteArrayOf(byte))
+        assertFalse(decoder.complete)
+        assertFails { decoder.finish() }
+        decoder.accept(byteArrayOf(stream.last()))
+        decoder.finish()
+        assertEquals(1, frames.size)
+        assertContentEquals(png(2, 1), frames.single().png)
+    }
+
     @Test fun corruptTruncatedOversizedAndOutOfOrderStreamsAreRejected() {
         val magic = "AIRCPRV1".toByteArray()
         for(stream in listOf(magic + record(1,2,1,png(1,2)), magic + record(2,1,1,png(1,1)),

@@ -1,0 +1,8 @@
+.hvigor/
+.cxx/
+oh_modules/
+entry/libs/
+entry/src/main/resources/rawfile/runtime/
+entry/src/main/resources/rawfile/BoringSSL-LICENSE
+.local/
+*.hap

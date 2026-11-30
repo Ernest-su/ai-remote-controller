@@ -25,7 +25,7 @@ internal fun ScheduleDropdown(label: String, value: String, choices: List<Pair<S
                 Text(choices.firstOrNull { it.first == value }?.second ?: "请选择$label", Modifier.weight(1f))
                 Icon(LibraryIcons.Down, null, Modifier.size(20.dp))
             }
-            DropdownMenu(expanded, { expanded = false }, Modifier.width(width).testTag("$tag-menu")) {
+            ManagementDropdownMenu(expanded, { expanded = false }, Modifier.width(width).testTag("$tag-menu")) {
                 choices.forEach { (id, title) ->
                     DropdownMenuItem(text = { Text(title) }, onClick = { expanded = false; onSelect(id) },
                         modifier = Modifier.heightIn(min = 48.dp).testTag("$tag-$id").semantics { selected = value == id })

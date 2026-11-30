@@ -10,10 +10,7 @@ class RuntimeArtifactClient : AutoCloseable {
         .connectTimeout(5, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).build()
 
     suspend fun download(host: String, port: Int, artifact: BinaryArtifact): ByteArray {
-        require(artifact.id.matches(Regex("[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}"))) { "无效资源 ID" }
-        require(artifact.path == "/artifacts/${artifact.id}") { "无效资源路径" }
-        require(artifact.mimeType == "image/png" && artifact.sizeBytes in 33..MAX_BYTES) { "无效截图类型或大小" }
-        require(artifact.width in 1..16384 && artifact.height in 1..16384 && artifact.width.toLong() * artifact.height <= 32L * 1024 * 1024) { "无效截图尺寸" }
+        artifact.requirePngDescriptor()
         return execute(client.newCall(Request.Builder().url(RuntimeConnection.url(host, port, artifact.path)).build())) { response ->
             check(response.isSuccessful) { "截图下载失败 HTTP ${response.code}，请重新截图" }
             val body = checkNotNull(response.body)
@@ -22,10 +19,7 @@ class RuntimeArtifactClient : AutoCloseable {
             val source = body.source()
             source.request(artifact.sizeBytes + 1)
             val bytes = source.buffer.readByteArray()
-            check(bytes.size.toLong() == artifact.sizeBytes) { "截图数据长度不匹配" }
-            check(bytes.copyOfRange(0, 8).contentEquals(byteArrayOf(137.toByte(), 80, 78, 71, 13, 10, 26, 10))) { "截图数据不是 PNG" }
-            val header = java.nio.ByteBuffer.wrap(bytes).order(java.nio.ByteOrder.BIG_ENDIAN)
-            check(header.getInt(8) == 13 && header.getInt(12) == 0x49484452 && header.getInt(16) == artifact.width && header.getInt(20) == artifact.height) { "截图 PNG 尺寸不匹配" }
+            artifact.checkPng(bytes)
             bytes
         }
     }
@@ -47,5 +41,5 @@ class RuntimeArtifactClient : AutoCloseable {
         }
     }
     override fun close() { client.dispatcher.cancelAll(); client.connectionPool.evictAll(); client.dispatcher.executorService.shutdown() }
-    companion object { const val MAX_BYTES = 16L * 1024 * 1024 }
+    companion object { const val MAX_BYTES = MAX_SCREEN_ARTIFACT_BYTES }
 }

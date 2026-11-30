@@ -33,6 +33,7 @@ class DesktopController(
     val screenPower = ScreenPowerController(scope, runtime, ::message)
     val remoteVolume = RemoteVolumeController(scope, runtime, ::message)
     val mediaControl = MediaControlController(scope, runtime)
+    val mouse = MouseController(scope, runtime)
     val virtualGamepad = VirtualGamepadController(scope, runtime)
     val remoteKeys = RemoteKeyController(scope, runtime, ::message)
     val gamepad = GamepadController(scope, runtime)

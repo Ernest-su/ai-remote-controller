@@ -19,6 +19,74 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
+
+data class FileThumbnailContent(val bitmap: ImageBitmap? = null, val text: String? = null)
+
+@Composable
+fun FilePlaybackControls(
+    video: Boolean,
+    ready: Boolean,
+    playing: Boolean,
+    positionMillis: Long,
+    durationMillis: Long,
+    error: String?,
+    onTogglePlay: () -> Unit,
+    onStop: () -> Unit,
+    onSeek: (Long) -> Unit,
+) {
+    var seek by remember { mutableStateOf<Float?>(null) }
+    Text(if (video) "在主控设备播放视频" else "在主控设备播放音频", style = MaterialTheme.typography.bodyMedium)
+    error?.let { Text(it, color = RemoteColors.Warning) }
+    val canSeek = ready && durationMillis > 0
+    val progress = if (durationMillis > 0) (positionMillis.toDouble() / durationMillis).toFloat().coerceIn(0f, 1f) else 0f
+    Slider(
+        value = seek ?: progress,
+        onValueChange = { seek = it },
+        onValueChangeFinished = {
+            if (canSeek) seek?.let { onSeek((durationMillis * it.toDouble()).toLong()) }
+            seek = null
+        },
+        enabled = canSeek,
+        modifier = Modifier.heightIn(min = 48.dp).testTag("file-player-seek"),
+    )
+    Text("${formatPlaybackTime(positionMillis)} / ${formatPlaybackTime(durationMillis)}",
+        style = MaterialTheme.typography.bodySmall)
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        TextButton(onTogglePlay, enabled = ready && error == null,
+            modifier = Modifier.heightIn(min = 48.dp).testTag("file-player-toggle")) {
+            Text(if (playing) "暂停" else "播放")
+        }
+        TextButton(onStop, enabled = ready, modifier = Modifier.heightIn(min = 48.dp)) { Text("停止") }
+    }
+}
+
+@Composable
+fun FileEntryThumbnail(
+    entry: TargetFileEntry,
+    modifier: Modifier,
+    cacheKey: Any,
+    path: String,
+    available: Boolean,
+    cached: () -> FileThumbnailContent?,
+    load: suspend (FilePreviewKind, Boolean) -> FileThumbnailContent,
+) {
+    val apk = entry.kind == "file" && entry.name.endsWith(".apk", ignoreCase = true)
+    val kind = filePreviewKind(entry) ?: if (apk) FilePreviewKind.IMAGE else return
+    var content by remember(cacheKey, path, kind, apk) { mutableStateOf(cached()) }
+    LaunchedEffect(cacheKey, path, kind, apk, available) {
+        if (available && content == null) {
+            try {
+                content = load(kind, apk)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                // Unreadable thumbnails use the ordinary file type icon.
+            }
+        }
+    }
+    FileThumbnail(kind, content?.bitmap, content?.text, modifier, apk)
+}
 
 @Composable
 fun FileThumbnail(kind: FilePreviewKind, bitmap: ImageBitmap?, text: String?, modifier: Modifier, apk: Boolean = false) {

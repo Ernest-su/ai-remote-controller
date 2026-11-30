@@ -4,6 +4,20 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ConnectionDeadlineTest {
+    @Test fun activeDownloadSurvivesFiveMinutesButStillHasATenMinuteLimit() {
+        var time = 0L
+        val deadline = ConnectionDeadline(clock = { time })
+        deadline.begin(ConnectionStage.DOWNLOAD)
+        repeat(59) {
+            time += 10_000
+            deadline.pulse()
+            assertNull(deadline.failure(900_000))
+        }
+        time = 600_000
+        deadline.pulse()
+        assertTrue(deadline.failure(900_000)!!.contains("阶段时长上限"))
+    }
+
     @Test fun activeSlowPushOutlivesFormerNinetySecondLimitButStalledPushExpires() {
         var time = 0L
         val messages = mutableListOf<String>()

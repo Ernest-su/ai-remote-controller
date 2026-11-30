@@ -8,6 +8,35 @@ use std::{
 };
 use tokio::io::AsyncWriteExt;
 
+pub(super) fn atomic_commit(target: &mut UploadTarget) -> Result<()> {
+    if target.overwrite {
+        let current = crate::file_actions::metadata(&target.parent, &target.destination)?;
+        if !crate::file_actions::same_optional(target.expected.as_ref(), current.as_ref()) {
+            bail!("target changed after overwrite approval; request a new approval");
+        }
+    }
+    let flags = if target.overwrite {
+        0
+    } else {
+        libc::RENAME_NOREPLACE
+    };
+    let result = unsafe {
+        libc::syscall(
+            libc::SYS_renameat2,
+            target.parent.as_raw_fd(),
+            target.temporary.as_ptr(),
+            target.parent.as_raw_fd(),
+            target.destination.as_ptr(),
+            flags,
+        )
+    };
+    if result != 0 {
+        return Err(std::io::Error::last_os_error().into());
+    }
+    target.committed = true;
+    Ok(())
+}
+
 // Android shared-storage FUSE can reject renameat2(RENAME_NOREPLACE). Finish fetching
 // into the private temporary file, then copy to an exclusively created destination.
 // The destination descriptor never overwrites an existing entry, even under races.

@@ -31,6 +31,7 @@ class ApkFileSelectionUiTest {
         var selected by mutableStateOf<TargetApkInfo?>(null)
         var installation by mutableStateOf(AppInstallationState())
         var inspected = 0; var prepared = 0; var installed = 0
+        val fileBack = mutableStateOf<(() -> Unit)?>(null)
         val restoration = StateRestorationTester(compose)
         restoration.setContent {
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 1.5f)) {
@@ -38,7 +39,7 @@ class ApkFileSelectionUiTest {
                     FileBrowserPanel(files, true, {}, { files = files.copy(path = "", entries = entries) }, {},
                         { files = files.copy(path = "packages", entries = entries.filter { it.kind == "file" }) }, {},
                         apkInstallationAvailable = true, onApk = { inspected++; selected = info },
-                        selectionBackHandler = { active, cancel -> androidx.activity.compose.BackHandler(active, onBack = cancel) },
+                        selectionBackHandler = { active, cancel -> BindFileSelectionBack(fileBack, active, cancel) },
                         transfer = { section -> if (section == "apk") {
                             ApkInspectionPanel(ApkInspectionState(info = selected))
                             AppInstallationPanel(installation, selected, true,
@@ -64,8 +65,14 @@ class ApkFileSelectionUiTest {
         assertEquals(1, prepared); assertEquals(0, installed)
         compose.onNodeWithText("确认安装").performClick()
         assertEquals(1, installed)
-        compose.onNodeWithTag("files-tools-dialog-close").performClick()
+        compose.runOnIdle { checkNotNull(fileBack.value).invoke() }
+        compose.onNodeWithTag("files-tools-dialog").assertDoesNotExist()
         compose.onNodeWithTag("files-apk-selection").assertDoesNotExist()
+        compose.onNodeWithText("TV.APK").assertIsDisplayed()
+        compose.runOnIdle {
+            assertEquals("packages", files.path)
+            assertNull(fileBack.value)
+        }
     }
 
     @Test fun cancelBackDeviceChangeAndOfflineNeverInspectOrInstall() {
@@ -74,12 +81,20 @@ class ApkFileSelectionUiTest {
         var device by mutableStateOf("first")
         var readOnly by mutableStateOf(false)
         compose.setContent { RemoteTheme { Surface(Modifier.width(320.dp).height(640.dp)) {
-            FileBrowserPanel(FileBrowserState(loaded = true, entries = entries, readOnly = readOnly), available, {}, {}, {}, {}, {},
-                apkInstallationAvailable = capable, selectionDeviceKey = device, onApk = { error("Must not inspect") },
-                selectionBackHandler = { active, cancel -> androidx.activity.compose.BackHandler(active, onBack = cancel) })
+            val selectionBack = remember { mutableStateOf<(() -> Unit)?>(null) }
+            androidx.activity.compose.BackHandler { selectionBack.value?.invoke() }
+            Column {
+                TextButton({ selectionBack.value?.invoke() }) { Text("顶部返回") }
+                FileBrowserPanel(FileBrowserState(loaded = true, entries = entries, readOnly = readOnly), available, {}, {}, {}, {}, {},
+                    apkInstallationAvailable = capable, selectionDeviceKey = device, onApk = { error("Must not inspect") },
+                    selectionBackHandler = { active, cancel -> BindFileSelectionBack(selectionBack, active, cancel) })
+            }
         } } }
         openSelector()
         compose.onNodeWithTag("files-apk-cancel").performClick()
+        openSelector()
+        compose.onNodeWithText("顶部返回").performClick()
+        compose.onNodeWithTag("files-apk-selection").assertDoesNotExist()
         openSelector()
         compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
         compose.onNodeWithTag("files-apk-selection").assertDoesNotExist()

@@ -27,13 +27,16 @@ class TvInputUiTest {
         var dark by mutableStateOf(false)
         var connected by mutableStateOf(false)
         var sends = 0
+        var pastes = 0
+        val keys = mutableListOf<String>()
         compose.setContent {
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 1.5f)) {
                 RemoteTheme(darkTheme = dark) {
                     Column(Modifier.width(320.dp).height(640.dp).background(RemoteColors.Background)
                         .verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         TvInputContent(input, "客厅的大屏电视", connected,
-                            { input = input.copy(draft = it) }, { input = input.copy(mode = it) }, { sends++ }, {}, {}, {}, {}, {}, {}, {})
+                            { input = input.copy(draft = it) }, { input = input.copy(mode = it) }, { sends++ }, { pastes++ },
+                            { keys += "delete" }, { keys += "enter" }, {}, {}, {}, {}, direction = { keys += it })
                     }
                 }
             }
@@ -48,7 +51,11 @@ class TvInputUiTest {
             compose.onNodeWithTag("tv-input-mode-ime").performScrollTo().performClick().assertIsSelected()
             compose.onNodeWithTag("tv-input-enable").performScrollTo().assertIsNotEnabled()
             capture("setup", mode)
+            compose.onNodeWithText("粘贴手机剪贴板").performScrollTo().assertIsEnabled().performClick()
             compose.runOnIdle { connected = true }
+            for (key in listOf("删除一字", "回车", "向左", "向上", "向下", "向右")) {
+                compose.onNodeWithText(key).performScrollTo().assertIsEnabled().assertHeightIsAtLeast(48.dp).performClick()
+            }
             compose.onNodeWithTag("tv-input-send").performScrollTo().assertIsNotEnabled()
             compose.runOnIdle { input = input.copy(ime = TvImeStatus(true, true, true, true, "fixture/.Keyboard")) }
             compose.onNodeWithTag("tv-input-send").performScrollTo().assertIsEnabled().performClick()
@@ -62,7 +69,12 @@ class TvInputUiTest {
             compose.onNodeWithTag("tv-input-send").performScrollTo().assertIsNotEnabled()
             compose.runOnIdle { input = input.copy(busy = false, error = null) }
         }
-        assertEquals(2, sends)
+        compose.runOnIdle {
+            assertEquals(2, sends)
+            assertEquals(2, pastes)
+            val editingKeys = listOf("delete", "enter", "left", "up", "down", "right")
+            assertEquals(editingKeys + editingKeys, keys)
+        }
     }
     private fun capture(name: String, dark: Boolean) {
         val context = InstrumentationRegistry.getInstrumentation().targetContext

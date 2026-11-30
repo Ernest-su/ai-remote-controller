@@ -11,7 +11,7 @@ fn chunk(kind: u16, header: u16, body: Vec<u8>) -> Vec<u8> {
     out.extend(body);
     out
 }
-fn xml(utf8: bool) -> Vec<u8> {
+fn xml(utf8: bool, min_sdk: Option<(u8, u32)>) -> Vec<u8> {
     let pool = [
         "manifest",
         "package",
@@ -21,6 +21,8 @@ fn xml(utf8: bool) -> Vec<u8> {
         "versionCodeMajor",
         "versionName",
         "测试😀",
+        "uses-sdk",
+        "minSdkVersion",
     ];
     let mut offsets = vec![];
     let mut data = vec![];
@@ -73,19 +75,37 @@ fn xml(utf8: bool) -> Vec<u8> {
     }
     let mut document = strings;
     let mut resource_map = vec![];
-    for id in [0, 0, 0, 0, 0x0101021b, 0x01010576, 0x0101021c, 0] {
+    for id in [
+        0, 0, 0, 0, 0x0101021b, 0x01010576, 0x0101021c, 0, 0, 0x0101020c,
+    ] {
         word(&mut resource_map, id);
     }
     document.extend(chunk(0x0180, 8, resource_map));
-    document.extend(chunk(0x0102, 16, element));
+    document.extend(chunk(0x0102, 16, element.clone()));
+    if let Some((kind, value)) = min_sdk {
+        element.truncate(48);
+        element[12..16].copy_from_slice(&8u32.to_le_bytes());
+        element[20..22].copy_from_slice(&1u16.to_le_bytes());
+        element[28..32].copy_from_slice(&3u32.to_le_bytes());
+        element[32..36].copy_from_slice(&9u32.to_le_bytes());
+        element[43] = kind;
+        element[44..48].copy_from_slice(&value.to_le_bytes());
+        document.extend(chunk(0x0102, 16, element));
+    }
     chunk(3, 8, document)
 }
 #[test]
 fn manifest_reads_namespace_versions_utf8_and_utf16_with_bounds() {
     for utf8 in [false, true] {
-        let data = xml(utf8);
+        let data = xml(utf8, Some((16, 24)));
         let info = manifest::parse(&data).unwrap();
         assert_eq!(info.package, "com.test.app");
+        assert_eq!(info.min_sdk, Some(24));
+        assert_eq!(manifest::parse(&xml(utf8, None)).unwrap().min_sdk, Some(1));
+        assert_eq!(
+            manifest::parse(&xml(utf8, Some((3, 7)))).unwrap().min_sdk,
+            None
+        );
         assert_eq!(info.version_code, (2u64 << 32) | 42);
         assert_eq!(info.version_name.as_deref(), Some("测试😀"));
         for size in 0..data.len() {
@@ -135,8 +155,20 @@ fn zip_inspection_hashes_exact_file_and_rejects_duplicate_manifest() {
                     .compression_method(zip::CompressionMethod::Deflated),
             )
             .unwrap();
-            zip.write_all(&xml(true)).unwrap();
+            zip.write_all(&xml(true, None)).unwrap();
         }
+        zip.start_file(
+            "lib/arm64-v8a/libfixture.so",
+            zip::write::SimpleFileOptions::default(),
+        )
+        .unwrap();
+        zip.write_all(b"fixture").unwrap();
+        zip.start_file(
+            "assets/lib/x86_64/libfixture.so",
+            zip::write::SimpleFileOptions::default(),
+        )
+        .unwrap();
+        zip.write_all(b"ignored").unwrap();
         let mut bytes = zip.finish().unwrap().into_inner();
         if duplicate {
             let name = b"AndroidManifest.xmL";
@@ -181,6 +213,7 @@ fn zip_inspection_hashes_exact_file_and_rejects_duplicate_manifest() {
             let info = result.unwrap();
             assert_eq!(info.sha256, format!("{:x}", Sha256::digest(&bytes)));
             assert_eq!(info.package, "com.test.app");
+            assert_eq!(info.abis, ["arm64-v8a"]);
             assert!(!info.signature_verified);
             assert!(info.signatures.is_empty());
         }
@@ -209,7 +242,7 @@ fn aliased_pool_strings_cannot_expand_memory_without_bound() {
 
 #[test]
 fn version_resource_identity_must_match_and_missing_code_defaults_to_zero() {
-    let data = xml(true);
+    let data = xml(true, None);
     let pool_size = manifest::u32_at(&data, 12).unwrap() as usize;
     let resource_offset = 8 + pool_size;
     let mut broken = data.clone();

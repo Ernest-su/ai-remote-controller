@@ -55,7 +55,7 @@ fun DesktopFileBrowser(state: DesktopState, controller: DesktopController, textB
     FileBrowserPanel(files, available, { controller.files.refresh(available) }, { controller.files.parent(available) },
         { controller.files.more(available) }, { controller.files.enter(it, available) }, { controller.files.inspect(it, available) },
         taskGroups=fileTaskGroups(batch, transfer, download, storage, apk, installation, media),
-        selectionDeviceKey=state.deviceId,
+        selectionDeviceKey = previewSession?.let { "${it.deviceId}:${it.generation}" },
         onDownloadSelected={ names, mode -> controller.batchTransfers.download(files.root, files.path, names, mode) },
         batchDownloadEnabled=canTransfer && !transfer.running && transfer.proposal == null && !batch.running && !batch.paused && !batch.readyToSave && !batch.saving,
         onText=if ("files.preview" in state.tools) ({ entry -> controller.textFiles.open(files.root, path(entry.name), entry, available, !files.readOnly && listOf("files.prepare_overwrite", "task.start", "task.progress", "task.cancel").all { it in state.tools }) }) else null,
@@ -81,17 +81,7 @@ fun DesktopFileBrowser(state: DesktopState, controller: DesktopController, textB
             storage.report != null || storage.error != null -> "storage"
             else -> "upload"
         },
-        operationNoticeIds=listOfNotNull(batch.noticeId, transfer.noticeId, installation.noticeId, apk.noticeId, download.noticeId, media.noticeId, storage.noticeId),
-        operationMessage=when {
-            batch.running || batch.paused || batch.readyToSave -> "批量传输任务可查看"
-            transfer.proposal != null || installation.proposal != null -> "有文件操作等待确认"
-            download.busy || transfer.running || apk.busy || installation.busy || media.busy || storage.busy -> "文件任务正在进行，可查看进度"
-            transfer.readyToSave -> "文件已下载，可保存到本机"
-            download.error != null || transfer.error != null || apk.error != null || installation.error != null || media.error != null || storage.error != null -> "文件任务遇到问题，请查看详情"
-            download.phase != "idle" || transfer.phase != "idle" || installation.message != null || media.message != null || storage.report != null -> "有文件任务结果可查看"
-            batch.noticeId != null -> "有文件任务结果可查看"
-            else -> null
-        },
+        taskFeedbacks = fileTaskFeedbacks(batch, transfer, download, storage, apk, installation, media),
         onApk=if(available && !apk.busy && "apps.apk_info" in state.tools) ({entry -> controller.apkInspection.inspect(files.root,path(entry.name),available)}) else null,
         onMedia=if(available && "media.players" in state.tools && "media.open" in state.tools) ({entry -> controller.fileMedia.inspect(files.root,path(entry.name),available,"media.publish" in state.tools && files.root!="downloads")}) else null,
         onDelete=if(available && !files.readOnly && !transfer.running && "files.delete" in state.tools) ({entry -> controller.transfers.delete(files.root,path(entry.name),entry.kind=="directory" && !entry.isSymbolicLink,available && !files.readOnly) { controller.files.refresh(available) } }) else null,

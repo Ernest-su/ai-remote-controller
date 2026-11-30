@@ -9,7 +9,7 @@ import androidx.compose.ui.unit.dp
 
 @Composable
 fun AppManagementPanel(state:AppManagementState,available:Boolean,onConfirm:(Boolean)->Unit){
-    state.proposal?.let{proposal->AlertDialog(onDismissRequest={onConfirm(false)},title={Text("确认卸载应用")},text={Column(Modifier.verticalScroll(rememberScrollState())){
+    state.proposal?.let{proposal->ManagementAlertDialog(onDismissRequest={onConfirm(false)},title={Text("确认卸载应用")},text={Column(Modifier.verticalScroll(rememberScrollState())){
         Text(proposal.app.packageName);Text("版本 ${proposal.app.versionName ?: proposal.app.versionCode} · 用户 ${proposal.app.userId}")
         Text("将移除此用户的应用及其数据，操作不可恢复。其他 Android 用户的安装不在本次操作范围内。")
     }},confirmButton={TextButton({onConfirm(true)}, enabled=available, modifier=Modifier.heightIn(min=48.dp)){Text("卸载并删除数据",color=RemoteColors.Warning)}},dismissButton={TextButton({onConfirm(false)}, modifier=Modifier.heightIn(min=48.dp)){Text("取消")}})}

@@ -6,7 +6,7 @@ Kotlin Multiplatform 遥控器，当前实现 Android 手机端（`ernest.airc`�
 - 自然语言文字交给兼容的模型服务，经过工具调用执行任务。
 - 支持目标 TCP ADB、无线配对码和二维码，不提供 USB 或控制手机本机配对。
 - 管理设备端版本、状态、更新、重启与停止。
-- 功能 → 设置提供跟随系统、亮色和暗色外观，选择即时生效并保存在当前控制端。
+- 功能 → 设置提供跟随系统、亮色和暗色外观，选择即时生效并保存在当前控制端。Android 与鸿蒙也可从这里打开自定义遥控按键。
 
 <p>
   <img src="docs/assets/remote-screen.png" width="320" alt="连接目标设备后的 Android 遥控器">
@@ -63,17 +63,21 @@ python3 -m venv .venv-docs
 
 ## 当前范围
 
-Android 控制端与 JVM 桌面测试工具，共享协议与设备记录位于 `shared/commonMain`。iOS、鸿蒙适配尚未实现。实际摄像头配对、厂商输入行为、网络条件和模型提供商兼容性需按使用环境分别验证。设备端默认以 ADB shell 身份运行，可在功能网格的“运行权限”开启优先 root 并自动检测，协议不提供登录鉴权；高影响管理动作按各自流程确认，使用环境应为可信局域网。功能与使用限制见对应使用指南。
+Android、鸿蒙控制端与 JVM 桌面测试工具共用 `shared/commonMain` 的协议和设备记录，以及 `sharedUi/commonMain` 的 Compose 页面与组件。鸿蒙调试构建与签名见快速开始。iOS 尚未实现。实际摄像头配对、厂商输入行为、网络条件和模型提供商兼容性需按使用环境分别验证。设备端默认以 ADB shell 身份运行，可在功能网格的“运行权限”开启优先 root 并自动检测，协议不提供登录鉴权；高影响管理动作按各自流程确认，使用环境应为可信局域网。功能与使用限制见对应使用指南。
 
 视觉规范参考[微信官方 WeUI](https://github.com/Tencent/weui)，项目约束见[视觉与交互规范](docs/development/visual-guidelines.md)；ADB 依赖 [ernest-su/adb](https://github.com/ernest-su/adb)。
 
-设备预览支持手动捕获、预览、保存 PNG，手机可系统分享；参见[截图指南](docs/guide/screenshots.md)。
+设备预览支持手动捕获、预览和保存 PNG。Android 可通过系统分享截图，鸿蒙支持全屏查看低帧率连续画面。参见[截图指南](docs/guide/screenshots.md)。
 
 ## 许可证与正式发布
 
 项目原创代码采用 [MIT License](LICENSE)，第三方代码保留原许可证，见[第三方声明](THIRD_PARTY_NOTICES.md)。
 
 签名与 GitHub Actions 配置见[发布指南](docs/development/releasing.md)。`v*` 标签触发检查、生产签名 APK 与三 ABI runtime 清单签名，产物上传到草稿 Release；维护者核对后公开。公钥和 APK 证书指纹随源码提供，私钥仅存于仓库外及 GitHub Actions Secrets。
+
+Android 功能菜单的[应用库](docs/guide/apps.md#应用库)支持输入或扫码添加 APK／分类应用列表地址、保存和切换最近列表，以及下载解析后推送到电视安装运行。
+
+配套的[应用库辅助后台](catalog-server/README.md)可按文件夹自动扫描 APK，生成兼容列表、应用详情和下载二维码，支持 Python 与 Docker 自部署。
 
 应用管理在被控端缓存名称、信息和图标，刷新时按实际安装版本与资源配置校验，保留未变化的图标；权限与运行状态仍实时读取。详见[应用管理](docs/guide/apps.md)。
 

@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -14,11 +15,41 @@ import org.junit.Assert.*
 
 class DeviceRecoveryUiTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+    @Test fun portKeyboardDoneKeepsDraftAndClearsFieldFocus() {
+        var port by mutableStateOf("9876")
+        compose.setContent {
+            RemoteTheme {
+                Column {
+                    LanConnectionForm("192.0.2.7", {}, port, { port = it }, blocked = false) { _, _ ->
+                        error("完成键不应连接设备")
+                    }
+                }
+            }
+        }
+        val field = compose.onNodeWithTag("runtime-port")
+        field.performSemanticsAction(SemanticsActions.RequestFocus)
+        field.performTextReplacement("19882")
+        field.assertIsFocused().performImeAction()
+        field.assertIsNotFocused().assertTextContains("19882")
+        compose.runOnIdle { assertEquals("19882", port) }
+    }
+
     @Test fun scanningRotatesRefreshIconAndStopsWithoutAProgressBar() {
         var scanning by mutableStateOf(true)
         var refreshes = 0
         compose.mainClock.autoAdvance = false
-        compose.setContent { RemoteTheme { DeviceDiscoveryHeader(scanning, "fixture scan", { refreshes++ }) } }
+        val scope = "IPv4 网段 · 253 个地址 · ADB 19943 / 5555 · 遥控服务 19955"
+        compose.setContent {
+            RemoteTheme {
+                Column(Modifier.width(320.dp)) {
+                    NearbyDevicesSection(
+                        emptyList(), scanning, if (scanning) "正在扫描设备…" else "网段扫描已结束",
+                        { refreshes++ }, scanDetails = scope,
+                    ) {}
+                }
+            }
+        }
+        compose.onNodeWithTag("device-scan-details").assertIsDisplayed().assertTextEquals(scope)
         fun pixels(): IntArray {
             val bitmap = compose.onNodeWithTag("adb-scan-icon", useUnmergedTree = true).captureToImage().asAndroidBitmap()
             return IntArray(bitmap.width * bitmap.height).also { bitmap.getPixels(it, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height) }
@@ -34,6 +65,7 @@ class DeviceRecoveryUiTest {
         val stopped = pixels()
         compose.mainClock.advanceTimeBy(300)
         assertArrayEquals(stopped, pixels())
+        compose.onNodeWithTag("device-scan-details").assertIsDisplayed().assertTextEquals(scope)
         compose.onNodeWithTag("refresh-adb-devices").assertIsEnabled().performClick()
         assertEquals(1, refreshes)
     }

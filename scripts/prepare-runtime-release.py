@@ -45,14 +45,14 @@ def main():
         manifest["maxAppVersionCode"] = args.max_app_version_code
     payload = json.dumps(manifest, indent=2).encode() + b"\n"
     expected = subprocess.check_output(["openssl", "pkey", "-pubin", "-in", str(ROOT / "docs/release-public-key.pem"), "-outform", "DER"])
-    trust_source = (ROOT / "androidApp/src/main/kotlin/ernest/airc/ReleaseTrust.kt").read_text()
+    trust_source = (ROOT / "shared/src/commonMain/kotlin/ernest/airc/Release.kt").read_text()
     pinned = re.search(r'PUBLIC_KEY_DER = "([A-Za-z0-9+/=]+)"', trust_source)
     if pinned is None or base64.b64decode(pinned.group(1)) != expected:
-        parser.error("publication public key does not match the APK's compiled trust root")
+        parser.error("publication public key does not match the shared compiled trust root")
     passin = "env:AIRC_RUNTIME_SIGNING_KEY_PASSWORD" if os.environ.get("AIRC_RUNTIME_SIGNING_KEY_PASSWORD") else "pass:"
     actual = subprocess.check_output(["openssl", "pkey", "-in", str(args.signing_key), "-passin", passin, "-pubout", "-outform", "DER"])
     if actual != expected:
-        parser.error("signing key does not match the APK release trust root")
+        parser.error("signing key does not match the shared release trust root")
     signature = subprocess.check_output(["openssl", "dgst", "-sha256", "-sign", str(args.signing_key), "-passin", passin], input=payload)
     args.output.mkdir(parents=True, exist_ok=True)
     for asset, binary in verified:

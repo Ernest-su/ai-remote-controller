@@ -53,10 +53,17 @@ class RuntimeConnection(private val language: () -> String = { java.util.Locale.
             }
         }
 
-    suspend fun connect(host: String, port: Int, expectedRelease: RuntimeRelease? = null): RuntimeStatus {
+    suspend fun connect(host: String, port: Int, expectedRelease: RuntimeRelease? = null, expectedDeviceId: String? = null,
+        alternativeRelease: RuntimeRelease? = null,
+    ): RuntimeStatus {
         val generation=synchronized(stateLock) { disconnect();currentGeneration }
         val status = status(host, port, validateProtocol = expectedRelease == null)
-        if (expectedRelease != null) requireRuntimeAlignment(status, expectedRelease)
+        if (expectedDeviceId != null && status.deviceId != expectedDeviceId) throw RuntimeDeviceChanged()
+        if (expectedRelease != null) {
+            val release = if (alternativeRelease != null && alternativeRelease.assets.any { it.sha256 == status.binarySha256 })
+                alternativeRelease else expectedRelease
+            requireRuntimeAlignment(status, release)
+        }
         val opened = CompletableDeferred<Unit>()
         synchronized(stateLock) {
         check(generation==currentGeneration) { "目标连接已改变" }
@@ -65,7 +72,7 @@ class RuntimeConnection(private val language: () -> String = { java.util.Locale.
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 synchronized(stateLock) {
                 if (generation != currentGeneration) { webSocket.cancel(); return }
-                mutableSession.value = RuntimeSession(status.deviceId,host,port,generation)
+                mutableSession.value = RuntimeSession(status.deviceId, host, port, generation, status.tools.toSet(), status.name)
                 mutableConnected.value = true
                 opened.complete(Unit)
                 }

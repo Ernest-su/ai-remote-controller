@@ -19,10 +19,7 @@ fun ApkInspectionPanel(state: ApkInspectionState, onCancel: (() -> Unit)? = null
         HorizontalDivider(color = RemoteColors.Divider)
         SectionTitle("APK 信息", "仅解析，不安装或更新应用。")
         InfoRow("目标文件", "${fileRootTitle(info.root)}/${info.path}")
-        InfoRow("包名", info.packageName)
-        InfoRow("版本", "${info.versionName ?: "未读取名称"} (${info.versionCode})")
-        InfoRow("大小", managementFileSize(info.sizeBytes))
-        InfoRow("SHA-256", info.sha256)
+        ApkMetadataRows(info.packageName, info.versionName, info.versionCode, info.minSdk, info.abis, info.sizeBytes, info.sha256)
         info.split?.let { InfoRow("拆分包", it) }
         if (info.signatures.isEmpty()) Text("没有读取到已识别的签名记录。", color = RemoteColors.Secondary)
         info.signatures.forEach { signature ->
@@ -32,4 +29,22 @@ fun ApkInspectionPanel(state: ApkInspectionState, onCancel: (() -> Unit)? = null
         }
         Text("证书指纹仅从 APK 声明读取，此步骤未验证签名真伪或文件可安装性。", color = RemoteColors.Secondary)
     }
+}
+
+@Composable
+fun ApkMetadataRows(
+    packageName: String,
+    versionName: String?,
+    versionCode: Long,
+    minSdk: Int?,
+    abis: List<String>,
+    sizeBytes: Long,
+    sha256: String,
+) {
+    InfoRow("包名", packageName)
+    InfoRow("版本", "${versionName ?: "未读取名称"} ($versionCode)")
+    minSdk?.let { InfoRow("最低 Android API", it.toString()) }
+    if (abis.isNotEmpty()) InfoRow("适用架构", abis.joinToString())
+    InfoRow("大小", managementFileSize(sizeBytes))
+    InfoRow("SHA-256", sha256)
 }

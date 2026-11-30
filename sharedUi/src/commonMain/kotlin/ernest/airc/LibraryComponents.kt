@@ -36,6 +36,7 @@ internal object LibraryIcons {
 fun LibraryDialog(title: String, tag: String, onBack: () -> Unit, subtitle: String? = null,
     actions: @Composable RowScope.() -> Unit = {}, footer: (@Composable () -> Unit)? = null,
     content: @Composable BoxScope.() -> Unit) {
+    ManagementBackHandler(true, onBack)
     Dialog(onDismissRequest = onBack, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Box(Modifier.fillMaxSize().background(RemoteColors.Background).safeDrawingPadding().imePadding(), contentAlignment = Alignment.TopCenter) {
             Surface(Modifier.widthIn(max = RemoteDimensions.ManagementWidth).fillMaxWidth().fillMaxHeight().testTag(tag), color = RemoteColors.Background) {

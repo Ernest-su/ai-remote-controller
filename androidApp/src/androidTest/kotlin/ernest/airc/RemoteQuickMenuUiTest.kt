@@ -23,7 +23,7 @@ class RemoteQuickMenuUiTest {
     val compose = createAndroidComposeRule<MainActivity>()
     @get:Rule val rules: org.junit.rules.TestRule = org.junit.rules.RuleChain.outerRule(DeviceHistoryIsolation()).around(compose)
 
-    @Test fun menuIsVerticalAndAllThreePagesRemainBrowsableOfflineInBothThemes() {
+    @Test fun menuIsVerticalAndAllFourPagesRemainBrowsableOfflineInBothThemes() {
         var dark by mutableStateOf(false)
         compose.runOnUiThread {
             val model = ViewModelProvider(compose.activity)[RemoteViewModel::class.java]
@@ -34,8 +34,8 @@ class RemoteQuickMenuUiTest {
                 }
             }
         }
-        val labels = listOf("常用应用", "电视输入", "快捷操作")
-        val dialogs = listOf("quick-apps-dialog", "tv-input-dialog", "quick-routines-dialog")
+        val labels = listOf("常用应用", "电视输入", "快捷操作", "自定义遥控按键")
+        val dialogs = listOf("quick-apps-dialog", "tv-input-dialog", "quick-routines-dialog", "remote-layout-editor")
         for (mode in listOf(false, true)) {
             compose.runOnIdle { dark = mode }
             labels.forEach { compose.onNodeWithText(it).assertDoesNotExist() }
@@ -46,7 +46,7 @@ class RemoteQuickMenuUiTest {
             for (index in labels.indices) {
                 compose.onNodeWithTag("remote-more").performClick()
                 val rows = labels.indices.map { compose.onNodeWithTag("remote-quick-item-$it").assertHeightIsAtLeast(48.dp).fetchSemanticsNode().boundsInWindow }
-                assertTrue(rows[0].bottom <= rows[1].top && rows[1].bottom <= rows[2].top)
+                assertTrue(rows.zipWithNext().all { (above, below) -> above.bottom <= below.top })
                 capture("popup", mode, "remote-quick-menu")
                 compose.onNodeWithText(labels[index]).performClick()
                 compose.onNodeWithTag(dialogs[index]).assertExists()
@@ -55,6 +55,10 @@ class RemoteQuickMenuUiTest {
                 compose.onNodeWithTag("remote-page").assertIsDisplayed()
             }
         }
+        compose.onNodeWithTag("remote-more").performClick()
+        androidx.test.espresso.Espresso.pressBack()
+        compose.onNodeWithTag("remote-quick-menu").assertDoesNotExist()
+        compose.onNodeWithTag("remote-page").assertIsDisplayed()
         compose.onNodeWithTag("remote-more").performClick()
         compose.activityRule.scenario.recreate()
         compose.onNodeWithTag("remote-quick-menu").assertDoesNotExist()

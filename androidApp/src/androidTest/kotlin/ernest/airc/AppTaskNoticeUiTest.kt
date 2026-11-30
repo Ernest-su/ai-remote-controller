@@ -23,6 +23,65 @@ import java.io.File
 class AppTaskNoticeUiTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
+    @Test fun managementBackDismissesTheInnerDialogBeforeItsParent() {
+        val stack = ManagementBackStack()
+        var outerVisible by mutableStateOf(true)
+        var innerVisible by mutableStateOf(true)
+        compose.setContent {
+            RemoteTheme {
+                CompositionLocalProvider(LocalManagementBackStack provides stack) {
+                    if (outerVisible) ManagementDialog("管理任务", "back-outer", { outerVisible = false }) {
+                        if (innerVisible) ManagementAlertDialog(
+                            onDismissRequest = { innerVisible = false },
+                            confirmButton = {},
+                            title = { androidx.compose.material3.Text("任务详情") },
+                        )
+                    }
+                }
+            }
+        }
+        compose.onNodeWithText("任务详情").assertExists()
+        compose.runOnIdle { assertTrue(stack.dismissTop()) }
+        compose.onNodeWithText("任务详情").assertDoesNotExist()
+        compose.onNodeWithTag("back-outer").assertExists()
+        compose.runOnIdle { assertTrue(stack.dismissTop()) }
+        compose.onNodeWithTag("back-outer").assertDoesNotExist()
+        compose.runOnIdle { assertFalse(stack.dismissTop()) }
+    }
+
+    @Test fun closingUninstallNoticeLeavesCacheNotice() {
+        compose.setContent {
+            RemoteTheme {
+                ApplicationsPanel(emptyList(), true, false, null, "", {}, {},
+                    taskFeedbacks = appTaskFeedbacks(
+                        AppManagementState(noticeId = "uninstall", message = "操作已结束"),
+                        AppCacheState(noticeId = "cache", message = "操作已结束"),
+                    ))
+            }
+        }
+        compose.onNodeWithTag("apps-task-message").assertTextEquals("可查看应用卸载结果")
+        compose.onNodeWithTag("apps-task-dismiss").performClick()
+        compose.onNodeWithTag("apps-task-message").assertTextEquals("可查看缓存清理结果")
+        compose.onNodeWithTag("apps-task-dismiss").performClick()
+        compose.onNodeWithTag("apps-task-notice").assertDoesNotExist()
+    }
+
+    @Test fun dismissingOneInstallationNoticeLeavesTheOtherInstallation() {
+        compose.setContent {
+            RemoteTheme {
+                ApplicationsPanel(emptyList(), true, false, null, "", {}, {},
+                    taskFeedbacks = appTaskFeedbacks(
+                        AppManagementState(), AppCacheState(),
+                        AppInstallationState(noticeId = "files", message = "安装完成"),
+                        AppInstallationState(noticeId = "catalog", busy = true),
+                    ))
+            }
+        }
+        compose.onNodeWithTag("apps-task-message").assertTextEquals("正在处理应用安装")
+        compose.onNodeWithTag("apps-task-dismiss").performClick()
+        compose.onNodeWithTag("apps-task-message").assertTextEquals("可查看应用安装结果")
+    }
+
     @Test fun dismissSurvivesProgressNavigationAndRestorationUntilNewTaskInBothThemes() {
         var dark by mutableStateOf(false)
         var show by mutableStateOf(true)
@@ -37,8 +96,7 @@ class AppTaskNoticeUiTest {
                     Surface(Modifier.width(320.dp).height(640.dp), color = RemoteColors.Background) {
                         if (show) pages.SaveableStateProvider("apps") {
                             ApplicationsPanel(emptyList(), true, false, null, "", {}, {},
-                                operationMessage = message, actionsBusy = active,
-                                operationNoticeIds = listOf(identity), management = { androidx.compose.material3.Text("应用任务详情") })
+                                taskFeedbacks = listOf(AppTaskFeedback(identity, message)), actionsBusy = active, management = { androidx.compose.material3.Text("应用任务详情") })
                         }
                     }
                 }

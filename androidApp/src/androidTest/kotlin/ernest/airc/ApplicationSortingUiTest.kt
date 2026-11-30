@@ -23,6 +23,30 @@ import org.junit.Assert.*
 class ApplicationSortingUiTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
+    @Test fun sizeSortRequiresMeasurementSupportOrResultsAlreadyInTheList() {
+        var apps by mutableStateOf(listOf(InstalledApp("fixture.app", "Fixture")))
+        val backStack = ManagementBackStack()
+        compose.setContent {
+            RemoteTheme {
+                CompositionLocalProvider(LocalManagementBackStack provides backStack) {
+                    ApplicationsPanel(apps, false, false, null, "", {}, {})
+                }
+            }
+        }
+        compose.onNodeWithTag("apps-page").performScrollToNode(hasTestTag("apps-sort"))
+        compose.onNodeWithTag("apps-sort").performClick()
+        compose.onNodeWithTag("apps-sort-size").assertDoesNotExist()
+        compose.onNodeWithTag("apps-sort-name").assertExists()
+        compose.runOnIdle { org.junit.Assert.assertTrue(backStack.dismissTop()) }
+        compose.onNodeWithTag("apps-sort-name").assertDoesNotExist()
+        compose.onNodeWithTag("apps-page").assertIsDisplayed()
+        compose.onNodeWithTag("apps-sort").performClick()
+        compose.runOnIdle { apps = apps.map { it.copy(sizeBytes = 4096, sizeQueried = true) } }
+        compose.onNodeWithTag("apps-sort-size").performClick()
+        compose.onNodeWithTag("apps-sort").assertTextEquals("排序：大小")
+        compose.onNodeWithTag("app-sort-value-fixture.app", useUnmergedTree = true).assertTextEquals("4 KB")
+    }
+
     @Test fun sortReadsSizesOncePreservesChoiceAcrossRefreshAndRestoreAndWorksOffline() {
         var connected by mutableStateOf(true)
         var dark by mutableStateOf(false)

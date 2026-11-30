@@ -6,8 +6,7 @@ import android.media.MediaCodecInfo
 import android.os.Build
 import android.view.Surface
 import ernest.ascrcpy.adb.AdbChannel
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
+import ernest.airc.ScrcpyVideoFraming
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.ensureActive
@@ -28,24 +27,16 @@ internal class VideoStreamDecoder(
     private var frames=0L
 
     suspend fun run() {
-        val codecId = ByteBuffer.wrap(channel.readExactly(4)).order(ByteOrder.BIG_ENDIAN).int
-        if (codecId != CODEC_H264) error("Unsupported scrcpy video codec: 0x${codecId.toString(16)}")
+        ScrcpyVideoFraming.requireH264(channel.readExactly(ScrcpyVideoFraming.CODEC_HEADER_BYTES))
         try {
             while (currentCoroutineContext().isActive) {
-                val header = channel.readExactly(12)
-                if ((header[0].toInt() and 0x80) != 0) {
-                    val data = ByteBuffer.wrap(header).order(ByteOrder.BIG_ENDIAN)
-                    data.int
-                    val newSize = VideoSize(data.int, data.int)
-                    configure(newSize)
-                    continue
+                when (val record = ScrcpyVideoFraming.record(channel.readExactly(ScrcpyVideoFraming.RECORD_HEADER_BYTES))) {
+                    is ScrcpyVideoFraming.Record.Session -> {
+                        configure(VideoSize(record.width, record.height))
+                        continue
+                    }
+                    is ScrcpyVideoFraming.Record.Packet -> queue(channel.readExactly(record.sizeBytes), record)
                 }
-                val data = ByteBuffer.wrap(header).order(ByteOrder.BIG_ENDIAN)
-                val ptsAndFlags = data.long
-                val packetSize = data.int
-                require(packetSize in 1..MAX_PACKET_SIZE) { "Invalid video packet size: $packetSize" }
-                val packet = channel.readExactly(packetSize)
-                queue(packet, ptsAndFlags)
                 outputFailure?.let{throw IllegalStateException("Video output failed",it)}
             }
         } catch (error: Throwable) {
@@ -60,7 +51,6 @@ internal class VideoStreamDecoder(
     }
 
     private fun configure(newSize: VideoSize) {
-        require(newSize.width in 1..4096 && newSize.height in 1..4096 && newSize.width.toLong()*newSize.height<=4096L*2160){"Invalid video dimensions"}
         if (size == newSize && decoder != null) return
         releaseDecoder()
         size = newSize
@@ -94,7 +84,7 @@ internal class VideoStreamDecoder(
         },"airc-scrcpy-output").apply{start()}
     }
 
-    private suspend fun queue(packet: ByteArray, ptsAndFlags: Long) {
+    private suspend fun queue(packet: ByteArray, record: ScrcpyVideoFraming.Record.Packet) {
         val codec = checkNotNull(decoder) { "Video packet received before session metadata" }
         var index = codec.dequeueInputBuffer(INPUT_TIMEOUT_US)
         val deadline=System.nanoTime()+5_000_000_000L
@@ -105,10 +95,8 @@ internal class VideoStreamDecoder(
             index=codec.dequeueInputBuffer(INPUT_TIMEOUT_US)
         }
         codec.getInputBuffer(index)!!.apply { clear();check(packet.size<=remaining()){"Video packet exceeds codec input buffer"};put(packet) }
-        val config = ptsAndFlags and FLAG_CONFIG != 0L
-        val pts = if (config) 0L else ptsAndFlags and PTS_MASK
-        codec.queueInputBuffer(index, 0, packet.size, pts,
-            if (config) MediaCodec.BUFFER_FLAG_CODEC_CONFIG else 0)
+        codec.queueInputBuffer(index, 0, packet.size, record.presentationTimeUs,
+            if (record.config) MediaCodec.BUFFER_FLAG_CODEC_CONFIG else 0)
         onQueued()
     }
 
@@ -122,12 +110,7 @@ internal class VideoStreamDecoder(
     }
 
     private companion object {
-        const val CODEC_H264 = 0x68323634
-        const val FLAG_CONFIG = 1L shl 62
-        const val FLAG_KEY_FRAME = 1L shl 61
-        const val PTS_MASK = FLAG_KEY_FRAME - 1
         const val INPUT_TIMEOUT_US = 10_000L
-        const val MAX_PACKET_SIZE = 16 * 1024 * 1024
     }
 }
 

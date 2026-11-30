@@ -1,6 +1,5 @@
 package ernest.airc
 
-import kotlinx.serialization.json.Json
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.awaitCancellation
@@ -21,6 +20,7 @@ import java.io.File
 import java.io.InputStream
 import java.security.MessageDigest
 import java.util.UUID
+import java.util.Base64
 import java.util.concurrent.TimeUnit
 
 /** Release signatures establish origin; hashes protect cached/transferred assets. */
@@ -31,10 +31,9 @@ class RuntimeReleaseRepository(
         .followRedirects(true).followSslRedirects(false).build(),
     private val signatureVerifier: ReleaseSignatureVerifier = ReleaseTrust.verifier(),
 ) {
-    private val json = Json { ignoreUnknownKeys = true }
     private val downloadLock = Mutex()
     companion object {
-        const val GITHUB_REPOSITORY = "https://github.com/Ernest-su/ai-remote-controller"
+        const val GITHUB_REPOSITORY = RuntimeReleaseSource.GITHUB_REPOSITORY
 
         fun githubManifest(repository: String = GITHUB_REPOSITORY): HttpUrl {
             val url = address(repository.trim())
@@ -45,7 +44,7 @@ class RuntimeReleaseRepository(
             val owner = parts[0]
             val repo = parts[1].removeSuffix(".git")
             require(listOf(owner, repo).all { it.matches(Regex("[A-Za-z0-9][A-Za-z0-9_.-]*")) }) { "无效的 GitHub 仓库名称" }
-            return url.newBuilder().encodedPath("/$owner/$repo/releases/latest/download/manifest.json").build()
+            return url.newBuilder().encodedPath("/$owner/$repo${RuntimeReleaseSource.MANIFEST_PATH}").build()
         }
 
         fun address(value: String): HttpUrl = value.toHttpUrl().also {
@@ -65,14 +64,30 @@ class RuntimeReleaseRepository(
             return size == asset.size && digest.digest().joinToString("") { "%02x".format(it) } == asset.sha256
         }
     }
-    suspend fun release(url: String, appVersionCode: Int): RuntimeRelease {
+    suspend fun release(url: String, appVersionCode: Int): RuntimeRelease = signedRelease(url, appVersionCode).first
+
+    internal suspend fun signedRelease(url: String, appVersionCode: Int): Pair<RuntimeRelease, SignedRuntimeManifest> {
         val source = address(url)
-        val bytes = download(source, 256 * 1024)
+        val bytes = download(source, RuntimeReleaseSource.MAX_MANIFEST_BYTES)
         val signatureUrl = source.newBuilder().encodedPath(source.encodedPath + ".sig").build()
-        val signature = download(signatureUrl, 4096)
+        val signature = download(signatureUrl, RuntimeReleaseSource.MAX_SIGNATURE_BYTES)
+        val release = verifyManifest(bytes, signature, appVersionCode)
+        val base64 = Base64.getEncoder()
+        return release to SignedRuntimeManifest(base64.encodeToString(bytes), base64.encodeToString(signature))
+    }
+
+    internal fun verifySavedRelease(signed: SignedRuntimeManifest, appVersionCode: Int): RuntimeRelease {
+        require(signed.manifest.length <= ((RuntimeReleaseSource.MAX_MANIFEST_BYTES + 2) / 3) * 4 &&
+            signed.signature.length <= ((RuntimeReleaseSource.MAX_SIGNATURE_BYTES + 2) / 3) * 4) { "发布文件大小无效" }
+        val base64 = Base64.getDecoder()
+        return verifyManifest(base64.decode(signed.manifest), base64.decode(signed.signature), appVersionCode)
+    }
+
+    private fun verifyManifest(bytes: ByteArray, signature: ByteArray, appVersionCode: Int): RuntimeRelease {
+        require(bytes.size in 1..RuntimeReleaseSource.MAX_MANIFEST_BYTES &&
+            signature.size in 1..RuntimeReleaseSource.MAX_SIGNATURE_BYTES) { "发布文件大小无效" }
         signatureVerifier.verify(bytes, signature)
-        return json.decodeFromString<RuntimeRelease>(bytes.toString(Charsets.UTF_8)).also { manifest ->
-            manifest.validate(appVersionCode, online = true)
+        return RuntimeReleaseSource.decodeVerified(bytes, appVersionCode).also { manifest ->
             manifest.assets.forEach { address(it.url!!) }
         }
     }
@@ -90,7 +105,10 @@ class RuntimeReleaseRepository(
         destination.delete()
         val temporary = File(cache, "${UUID.randomUUID()}.part")
         try {
-            execute(client.newCall(Request.Builder().url(address(asset.url ?: error("资产缺少下载地址"))).build())) { response ->
+            val request = Request.Builder().url(address(asset.url ?: error("资产缺少下载地址"))).build()
+            val call = client.newCall(request)
+            call.timeout().timeout(RuntimeAssetDownloadTimeoutMillis, TimeUnit.MILLISECONDS)
+            execute(call) { response ->
                 check(response.isSuccessful) { "资产下载失败 HTTP ${response.code}" }
                 val length = response.body!!.contentLength()
                 check(length == -1L || length == asset.size) { "下载大小与发布清单不符" }

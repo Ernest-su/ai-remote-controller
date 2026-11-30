@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="hero">
+  <div class="hero-copy"><span class="eyebrow">AIRC / 电视应用库</span><h1>浏览电视应用</h1><p class="lead">按分类查看应用详情与安装要求。<br class="desktop-break">用 AI 遥控扫码添加列表，下载后推送到电视。</p>
+    <div class="stats"><div><strong>{{ count }}</strong><span>个应用</span></div><div><strong>{{ categories|length }}</strong><span>个分类</span></div><div><strong>{{ total_size|filesize }}</strong><span>收录文件</span></div></div>
+  </div>
+  <aside class="qr-card library-qr"><div class="qr-heading"><span class="section-kicker">添加到 AI 遥控</span><h2>扫描应用库</h2></div>
+    <img class="qr-image" src="{{ local }}/qr/catalog.png" width="176" height="176" alt="应用库地址二维码">
+    <p>用 AI 遥控扫码，添加整个列表。</p><code class="url">{{ catalog_url }}</code>
+    <button type="button" class="button subtle" data-copy="{{ catalog_url }}">复制列表地址</button>
+  </aside>
+</section>
+<section class="collection" aria-labelledby="collection-title">
+  <div class="section-top"><div><span class="eyebrow">按分类浏览</span><h2 id="collection-title">全部应用与分类</h2></div>
+    <form class="search" method="get" action="{{ local }}/" role="search"><label for="q" class="visually-hidden">搜索应用名称、包名或简介</label>
+      {% if selected_category %}<input type="hidden" name="category" value="{{ selected_category }}">{% endif %}
+      <input id="q" name="q" type="search" value="{{ q }}" placeholder="搜索名称、包名或简介" maxlength="256"><button class="button" type="submit">搜索</button>
+    </form>
+  </div>
+  <nav class="category-filter" aria-label="应用分类"><a class="chip{% if not selected_category %} selected{% endif %}" href="{{ local }}/?q={{ q|urlencode }}" {% if not selected_category %}aria-current="page"{% endif %}>全部 <span>{{ count }}</span></a>
+    {% for category in categories %}<a class="chip{% if selected_category == category %} selected{% endif %}" href="{{ local }}/?category={{ category|urlencode }}&amp;q={{ q|urlencode }}" {% if selected_category == category %}aria-current="page"{% endif %}>{{ category }}</a>{% endfor %}
+  </nav>
+  {% if snapshot.errors %}<details class="scan-errors"><summary>{{ snapshot.errors|length }} 个文件暂未收录，查看原因</summary><ul>{% for error in snapshot.errors %}<li><code>{{ error.file }}</code><span>{{ error.message }}</span></li>{% endfor %}</ul></details>{% endif %}
+  {% for category, apps in groups.items() %}
+  <section class="category-section"><div class="category-title"><h3>{{ category }}</h3><span>{{ apps|length }} 个应用</span></div>
+    <div class="app-grid">{% for entry in apps %}
+      <article class="app-card"><a class="app-overview" href="{{ local }}/apps/{{ entry.id }}"><img class="app-icon" src="{{ local }}/icons/{{ entry.id }}/{{ entry.icon_digest }}.png" width="56" height="56" alt="" loading="lazy"><div><h4>{{ entry.metadata.name }}</h4><span class="package">{{ entry.metadata.package }}</span></div></a>
+        <p class="app-description">{{ entry.metadata.description or '暂未提供简介，打开详情查看安装要求。' }}</p>
+        <div class="app-meta"><span>{{ entry.metadata.version_name }} <span class="muted">({{ entry.metadata.version_code }})</span></span><span>{{ entry.size|filesize }}</span></div>
+        <div class="requirements"><span>{{ entry.metadata.min_sdk|android }}</span><span>{{ entry.metadata.abis|join(' / ') }}</span></div>
+        <div class="card-actions"><a href="{{ local }}/apps/{{ entry.id }}">应用详情</a><a class="download-link" href="{{ entry.public(base).url }}">下载 APK <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M5 16v4h14v-4"/></svg></a></div>
+      </article>
+    {% endfor %}</div>
+  </section>
+  {% else %}<div class="empty-state"><img src="{{ local }}/static/logo.svg" width="56" height="56" alt=""><h3>{{ '没有找到匹配的应用' if q or selected_category else '应用库正等着你的第一款应用' }}</h3><p>{{ '换一个关键词，或查看其他分类。' if q or selected_category else '将 APK 放进应用库目录，子文件夹就是分类。后台会自动解析并更新这里。' }}</p>{% if q or selected_category %}<a class="button" href="{{ local }}/">查看全部应用</a>{% else %}<code>library/影音/播放器.apk</code>{% endif %}</div>{% endfor %}
+  <p class="sync-note">每 {{ interval|int }} 秒检查目录变化。只收录可独立安装的 APK；安装兼容性由电视系统确认。</p>
+</section>
+{% endblock %}

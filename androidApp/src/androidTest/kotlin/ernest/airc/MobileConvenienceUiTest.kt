@@ -66,15 +66,42 @@ class MobileConvenienceUiTest {
             model.receiveShare(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "https://example.com/video.mp4"))
         }
         compose.onNodeWithTag("incoming-share-dialog").assertIsDisplayed()
+        compose.onNodeWithText("分享至电视").assertIsDisplayed()
+        compose.onNodeWithText("选择或连接电视").performClick()
+        compose.onNodeWithText("附近与已保存设备").assertIsDisplayed()
+        compose.onNodeWithTag("pending-share").performClick()
+        compose.onNodeWithText("https://example.com/video.mp4").assertIsDisplayed()
         assertEquals("idle", model.urlDownloads.state.value.phase)
         compose.onNodeWithText("用此地址下载到电视").performClick()
         compose.onNodeWithTag("url-download-address").assertTextContains("https://example.com/video.mp4")
         compose.onNodeWithText("开始下载").performScrollTo().assertIsNotEnabled()
         compose.onNodeWithText("选择保存目录").performScrollTo().assertIsNotEnabled()
-        compose.onNodeWithTag("shared-download-dialog-close").performClick()
+        compose.onNodeWithTag("files-tools-dialog-close").performClick()
         compose.onNodeWithContentDescription("待处理的分享").performClick()
         compose.onNodeWithText("移除分享内容").performScrollTo().performClick()
         assertNull(model.incomingShare.value)
+    }
+    @Test fun sharedFileOpensTheStandardUploadFormWithoutSubmitting() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val directory = java.io.File(context.cacheDir, "screenshots").apply { mkdirs() }
+        val file = java.io.File(directory, "shared-upload-fixture.txt").apply { writeText("fixture") }
+        val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.screenshots", file)
+        val model = model()
+        try {
+            compose.runOnUiThread {
+                model.disconnect()
+                model.receiveShare(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_STREAM, uri))
+            }
+            compose.onNodeWithText("准备上传文件").performClick()
+            compose.onNodeWithTag("files-tools-dialog").assertIsDisplayed()
+            compose.onAllNodesWithText(file.name, substring = true).onFirst().assertExists()
+            compose.onNodeWithText("推送选中文件").performScrollTo().assertIsNotEnabled()
+            assertEquals(file.name, model.uploadDraft.state.value.single().name)
+            assertEquals("idle", model.transfers.state.value.phase)
+        } finally {
+            compose.runOnUiThread { model.discardShare() }
+            file.delete()
+        }
     }
     @Test fun shareParserRejectsFileUrisAndMultipleFilesAndReadsContentMetadata() = kotlinx.coroutines.runBlocking {
         assertNotNull(incomingShare(Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, Uri.parse("file:///sdcard/test")), 1)?.error)

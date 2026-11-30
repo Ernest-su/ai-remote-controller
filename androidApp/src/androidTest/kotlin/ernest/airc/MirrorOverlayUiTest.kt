@@ -61,7 +61,7 @@ class MirrorOverlayUiTest {
                     }
                     MirrorFloatingRemote(RemoteUiState(connected = true, modelConfigured = true), model, {}, {}, full)
                     MirrorOverlayTheme(full) {
-                        MirrorFullscreenToolbar(true, {}, { exits++ }, Modifier.align(Alignment.TopEnd))
+                        MirrorFullscreenActions(true, {}, { exits++ }, {}, Modifier.align(Alignment.TopEnd))
                     }
                 }
             }

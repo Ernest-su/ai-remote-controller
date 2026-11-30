@@ -8,12 +8,6 @@ import ernest.ascrcpy.scrcpy.ScrcpyState
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 
-enum class PreviewQuality(val title: String, val config: ScrcpyConfig) {
-    FLUENT("流畅", ScrcpyConfig(720, 2_000_000, 30)),
-    BALANCED("均衡", ScrcpyConfig(1280, 4_000_000, 30)),
-    CLEAR("清晰", ScrcpyConfig()),
-}
-
 /** Owns a dedicated ADB session; preview cleanup never closes the runtime's ADB connection. */
 class AscrcpyPreviewController(
     private val context:Context,
@@ -21,13 +15,16 @@ class AscrcpyPreviewController(
     private val connect:suspend ()->AdbSession,
 ) {
     private val preferences = context.getSharedPreferences("preview", Context.MODE_PRIVATE)
-    private val qualityMutable = MutableStateFlow(PreviewQuality.entries.find { it.name == preferences.getString("quality", null) } ?: PreviewQuality.CLEAR)
+    private val qualityMutable = MutableStateFlow(PreviewQuality.fromSavedName(preferences.getString("quality", null)))
     val quality = qualityMutable.asStateFlow()
     @Synchronized fun selectQuality(value: PreviewQuality) {
         if (qualityMutable.value == value) return
         qualityMutable.value = value
         preferences.edit().putString("quality", value.name).apply()
-        stop()
+        when (mutable.value) {
+            ScrcpyState.Idle, is ScrcpyState.Failed -> Unit
+            else -> stop()
+        }
     }
     private val mutable=MutableStateFlow<ScrcpyState>(ScrcpyState.Idle)
     val state:StateFlow<ScrcpyState> = mutable.asStateFlow()
@@ -40,7 +37,8 @@ class AscrcpyPreviewController(
     @Synchronized fun start(surface:Surface) {
         stop()
         val token=++generation
-        val config=quality.value.config
+        val selected = quality.value.config
+        val config = ScrcpyConfig(selected.maxSize, selected.videoBitRate, selected.maxFps)
         mutable.value=ScrcpyState.InstallingServer
         job=scope.launch(Dispatchers.IO){
             var session:AdbSession?=null;var client:ScrcpyClient?=null
@@ -63,8 +61,14 @@ class AscrcpyPreviewController(
             catch(error:CancellationException){throw error}
             catch(error:Exception){publish(token,ScrcpyState.Failed(error))}
             finally {
-                client?.close()
                 withContext(NonCancellable+Dispatchers.IO){
+                    try {
+                        withTimeoutOrNull(150) { client?.releaseTouches() }
+                    } catch (_: Exception) {
+                        // The control channel may already be gone.
+                    } finally {
+                        client?.close()
+                    }
                     try{withTimeout(5000){client?.removeServer()}}catch(_:Exception){}
                     session?.close()
                 }

@@ -9,7 +9,7 @@
 | Android APK 安装、后续升级 | `android-release.p12` | RSA 3072 / SHA256withRSA |
 | runtime 在线更新清单 | `runtime-signing-private.pem` | RSA 3072 / SHA256withRSA；私钥为密码加密的 PKCS#8 PEM |
 
-公钥见 [release-public-key.pem](../release-public-key.pem)，APK 固定信任根在 `ReleaseTrust.kt`。APK 公开证书见 [android-release-certificate.pem](../android-release-certificate.pem)，两套 SHA-256 指纹与 Secrets 文件名见 [release-signing.json](../release-signing.json)。这些公开文件不包含私钥或密码。
+公钥见 [release-public-key.pem](../release-public-key.pem)，控制端共用的发布签名信任根在 `shared/src/commonMain/kotlin/ernest/airc/Release.kt`。APK 公开证书见 [android-release-certificate.pem](../android-release-certificate.pem)，两套 SHA-256 指纹与 Secrets 文件名见 [release-signing.json](../release-signing.json)。这些公开文件不包含私钥或密码。
 
 APK 签名与 runtime 清单签名不能互换。后续版本继续使用同一套生产密钥；不要在每次发布时重新生成。公开发布后更换 APK 证书会影响覆盖安装；runtime 公钥更换需要同步固定信任根并重新分发 App。debug APK 与生产 APK 使用不同证书，不能直接覆盖安装。
 

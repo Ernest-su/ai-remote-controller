@@ -7,6 +7,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -18,6 +19,20 @@ import java.util.UUID
 /** Android NSD resolver test; host runtime mDNS wire advertisement is tested separately. */
 @RunWith(AndroidJUnit4::class)
 class DiscoveryIntegrationTest {
+    @Test fun rejectedDiscoveryReportsFailureAgainOnRetry() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val failures = Channel<String>(Channel.UNLIMITED)
+        val discovery = ServiceDiscovery(context, "", onFound = {}, onError = { failures.trySend(it) })
+        try {
+            repeat(2) {
+                withContext(Dispatchers.Main) { discovery.start() }
+                check(withTimeout(5_000) { failures.receive() }.isNotBlank())
+            }
+        } finally {
+            withContext(NonCancellable + Dispatchers.Main) { discovery.close() }
+        }
+    }
+
     @Test fun resolvesIndependentRuntimeServiceTypeAndTxt() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val nsd = context.getSystemService(NsdManager::class.java)

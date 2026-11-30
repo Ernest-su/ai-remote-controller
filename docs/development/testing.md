@@ -348,3 +348,36 @@ JVM fixture、模拟器和真实设备分别说明。UI fixture 不证明目标�
 鼠标专项：`:client:test --tests ernest.airc.MouseControllerTest --tests ernest.airc.GyroMouseMapperTest` 覆盖合并位移、保留点击边沿、原连接清理、慢连接有界与失败不重放；`cargo test --locked --manifest-path runtime/Cargo.toml mouse::` 验证 uinput ABI、事件编码、参数边界、所有者/序号与过期会话释放。物理手机陀螺仪流检查只选 `MouseGyroTargetTest` 并显式传入 `checkGyroscope=true`；不能替代人工核对握姿、指向和手感。
 
 真实鼠标输入专项使用 `runtime/mouse_target_test.py --serial <独立目标> --binary <匹配ABI资产> --receiver-apk inputFixture/build/outputs/apk/debug/inputFixture-debug.apk`；通过唯一 runtime 目录与原生接收 fixture 验证真正鼠标来源、三键、拖动、滚轮、拒绝重复帧和其他连接、断线/心跳过期释放。目标需 root/uinput；若固件将鼠标右键映射为返回，显式加 `--right-button back`，该分支要求真实鼠标 BACK 按下/松开与按钮状态，而不是放宽为任意响应；默认仍要求原生 secondary 按钮边沿。拒绝覆盖现有 fixture，结束恢复原 Activity 并清理自建服务、转发与安装包。
+
+## 应用库
+
+解析、来源下载与安装后启动的主机 fixture：
+
+```sh
+./gradlew :client:test --tests ernest.airc.AppCatalogTest --tests ernest.airc.InstallationVerificationTest --tests ernest.airc.CatalogDeliveryControllerTest :androidApp:testDebugUnitTest --tests ernest.airc.RemoteNavigationTest --tests ernest.airc.CatalogQrDecoderTest --no-daemon
+```
+
+`AppCatalogUiTest` 与 `AppCatalogSourceTest` 在模拟器验证返回、旋转、列表保存、错误地址不入历史与真实 APK 解析，只使用回环 HTTP 和已打包的输入法测试 APK。`CatalogQrDecoderTest` 使用生成二维码的正常、旋转与反色亮度帧验证扫码解码；不能替代实际摄像头对焦与识别专项。
+
+真机端到端必须显式指定手机与独立电视，手机保持解锁：
+
+```sh
+./gradlew :androidApp:assembleDebug :androidApp:assembleDebugAndroidTest :inputFixture:assembleDebug --no-daemon
+python3 scripts/test-app-catalog-target.py --phone PHONE_SERIAL --target TV_SERIAL --host TV_IP
+```
+
+脚本保留手机数据更新 App，拒绝覆盖已存在的输入接收测试应用和手机测试包；在电视启动配套二进制的临时独立 runtime，通过手机本地反向端口提供列表与 APK。点击应用库真实界面的读取、下载、推送和确认，校验安装身份及电视前台 Activity；结束清理临时服务、测试包、端口与自建目录，并恢复电视原 Activity。不读取或修改用户 APK，不以启动请求成功替代前台 Activity 验证。
+
+## 应用库辅助后台
+
+目录驱动的 HTTP 服务位于 `catalog-server`，独立于控制端构建。测试先准备项目的真实 inputFixture APK，再运行服务自己的 Python 测试：
+
+```sh
+./gradlew :inputFixture:assembleDebug --no-daemon
+uv sync --directory catalog-server --locked
+uv run --directory catalog-server pytest -q
+```
+
+覆盖真实 APK 元数据、目录新增/移动/删除、增量缓存、说明文件、符号链接与过期下载边界、搜索与 HTML 转义、JSON/详情/下载接口、HEAD/Range、反向代理前缀、定时扫描，以及独立 ZXing-C++ 解码库读取生成的二维码。后端依赖锁定在 `catalog-server/uv.lock`；运行时不需要 Android SDK。
+
+浏览器检查首页和详情在桌面、320/390px、大字号和亮暗主题下的展示、分类/搜索、复制地址和下载内容摘要。容器检查使用当前工作区下独立的测试目录，以只读挂载验证 UID 10001 与只读根文件系统，结束只清理自建容器和目录。纯后台修改不触发 Android App、runtime 或真机全量门禁。

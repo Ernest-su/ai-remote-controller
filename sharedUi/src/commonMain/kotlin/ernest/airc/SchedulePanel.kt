@@ -17,12 +17,39 @@ import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.ui.geometry.Rect
 
+@Composable
+fun SchedulePage(
+    controller: ScheduleController,
+    connected: Boolean,
+    apps: List<InstalledApp>,
+    loadApps: () -> Unit,
+    target: RememberedDevice?,
+    connectedName: String?,
+    foreground: Boolean,
+    backgroundGeneration: Long = 0L,
+) {
+    val state by controller.state.collectAsState()
+    SchedulePanel(
+        connected, state, apps, loadApps, controller::refresh,
+        controller::save, controller::delete, controller::enable,
+        target?.visibleName ?: connectedName?.takeIf { it.isNotBlank() } ?: "当前被控设备",
+        runOnce = controller::runOnce,
+        refreshQuietly = controller::refreshQuietly,
+        update = controller::update,
+        foreground = foreground,
+        backgroundGeneration = backgroundGeneration,
+    )
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SchedulePanel(connected: Boolean, state: ScheduleState, apps: List<InstalledApp>, loadApps: () -> Unit, refresh: () -> Unit,
     save: (String, String?, String, String, String?, Int?) -> Unit, delete: (String, String?) -> Unit, enable: (String, Boolean, String?) -> Unit, targetName: String = "当前被控设备",
     runOnce: (String, String?) -> Unit = { _, _ -> }, refreshQuietly: () -> Unit = refresh,
-    update: (String, String, String?, String, String, String?, Int?) -> Unit = { _, _, _, _, _, _, _ -> }) {
+    update: (String, String, String?, String, String, String?, Int?) -> Unit = { _, _, _, _, _, _, _ -> },
+    foreground: Boolean = true,
+    backgroundGeneration: Long = 0L,
+) {
     var creating by rememberSaveable { mutableStateOf(false) }
     var editingId by rememberSaveable { mutableStateOf<String?>(null) }
     var editingSession by rememberSaveable { mutableStateOf<String?>(null) }
@@ -48,8 +75,8 @@ fun SchedulePanel(connected: Boolean, state: ScheduleState, apps: List<Installed
     var picker by rememberSaveable { mutableStateOf("") }
     var targetElapsedSeconds by remember(state.data?.targetNow, state.sessionKey) { mutableLongStateOf(0) }
     val received = remember(state.data?.targetNow, state.sessionKey) { kotlin.time.TimeSource.Monotonic.markNow() }
-    LaunchedEffect(received, creating, kind) {
-        if (creating && kind == "once") {
+    LaunchedEffect(received, creating, kind, foreground) {
+        if (foreground && creating && kind == "once") {
             targetElapsedSeconds = received.elapsedNow().inWholeSeconds
             while (isActive) { delay(1000); targetElapsedSeconds = received.elapsedNow().inWholeSeconds }
         }
@@ -60,13 +87,32 @@ fun SchedulePanel(connected: Boolean, state: ScheduleState, apps: List<Installed
         { if (kind == "daily") dailyTime = it else onceTime = it; picker = "" }, { picker = "" })
     var packageName by rememberSaveable { mutableStateOf("") }
     var choosing by rememberSaveable { mutableStateOf(false) }
-    var confirmation by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var confirmation by remember(foreground, backgroundGeneration) { mutableStateOf<(() -> Unit)?>(null) }
     var confirmationText by remember { mutableStateOf("") }
     LaunchedEffect(state.sessionKey) {
         confirmation = null
-        if (editingId != null && editingSession != state.sessionKey) { creating = false; editingId = null; picker = ""; choosing = false }
+        if (editingId != null && editingSession != state.sessionKey) {
+            creating = false
+            editingId = null
+            editingSession = null
+            kind = "delay"
+            action = "pause"
+            volumeText = "50"
+            delayValue = "1800"
+            onceTime = ""
+            dailyTime = ""
+            packageName = ""
+            picker = ""
+            choosing = false
+        }
     }
-    LaunchedEffect(connected, state.sessionKey) { if (connected) { refresh(); loadApps(); while (isActive) { delay(10000); refreshQuietly() } } }
+    LaunchedEffect(connected, foreground, backgroundGeneration, state.sessionKey) {
+        if (connected && foreground) {
+            refresh()
+            loadApps()
+            while (isActive) { delay(10000); refreshQuietly() }
+        }
+    }
     if (choosing) {
         LibraryDialog("选择定时操作的应用", "schedule-app-picker", { choosing = false }) {
             ApplicationLibraryPanel(if (action == "stop_app") apps.filter { it.system == false } else apps, emptyList(), connected,
@@ -175,7 +221,7 @@ fun SchedulePanel(connected: Boolean, state: ScheduleState, apps: List<Installed
         } }
         if (state.data?.tasks?.isEmpty() == true) Text("还没有定时任务", color = RemoteColors.Secondary)
     }
-    confirmation?.let { submit -> AlertDialog(onDismissRequest = { confirmation = null }, title = { Text("确认定时操作") },
+    confirmation?.takeIf { foreground }?.let { submit -> ManagementAlertDialog(onDismissRequest = { confirmation = null }, title = { Text("确认定时操作") },
         text = { Text(confirmationText, modifier = Modifier.verticalScroll(rememberScrollState())) },
         confirmButton = { TextButton({ confirmation = null; submit() }, enabled = connected && !state.busy) { Text("确认") } },
         dismissButton = { TextButton({ confirmation = null }) { Text("取消") } }) }

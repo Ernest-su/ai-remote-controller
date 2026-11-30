@@ -21,6 +21,39 @@ import java.io.File
 class LibraryLayoutUiTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
+    @Test fun routineDraftRestoresOnlyForItsOriginalDevice() {
+        var device by mutableStateOf("first")
+        var visible by mutableStateOf(true)
+        compose.setContent {
+            val pages = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+            RemoteTheme {
+                if (visible) pages.SaveableStateProvider("routines") {
+                    QuickRoutineLibrary(
+                        device, device, false, emptyList(), emptyList(), emptyList(), false, null,
+                        RoutineRunState(), emptyList(), listApps = {},
+                        saveRoutine = { error("Unexpected routine save") },
+                        removeRoutine = { error("Unexpected routine deletion") }, start = {},
+                        pause = {}, resume = {}, cancel = {}, newId = { "fixture" },
+                        executionTime = { "" }, onClose = {},
+                    )
+                }
+            }
+        }
+        compose.onNodeWithContentDescription("新建快捷操作").performClick()
+        compose.onNodeWithTag("routine-name").performTextInput("旧电视草稿")
+        compose.runOnIdle { visible = false }
+        compose.onNodeWithTag("routine-editor").assertDoesNotExist()
+        compose.runOnIdle { visible = true }
+        compose.onNodeWithTag("routine-name").assertTextContains("旧电视草稿")
+        compose.runOnIdle { visible = false }
+        compose.onNodeWithTag("routine-editor").assertDoesNotExist()
+        compose.runOnIdle { device = "second"; visible = true }
+        compose.onNodeWithTag("routine-library").assertIsDisplayed()
+        compose.onNodeWithTag("routine-editor").assertDoesNotExist()
+        compose.onNodeWithContentDescription("新建快捷操作").performClick()
+        compose.onNodeWithTag("routine-name").assert(!hasText("旧电视草稿"))
+    }
+
     @Test fun librariesAndStepEditorSupportNarrowLargeTextInBothThemes() {
         val apps = listOf(InstalledApp("fixture.player", "客厅电视视频播放器", false), InstalledApp("fixture.settings", "电视系统设置", true))
         var dark by mutableStateOf(false)

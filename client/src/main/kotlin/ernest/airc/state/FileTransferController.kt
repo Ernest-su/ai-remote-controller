@@ -18,12 +18,19 @@ class FileTransferController(private val scope: CoroutineScope, private val runt
     private val json = Json { ignoreUnknownKeys = true }
     private var approval: CompletableDeferred<Boolean>? = null
     fun confirm(accepted: Boolean) { approval?.complete(accepted) }
-    private suspend fun approve(target: RuntimeTransferTarget, token: Long, kind: String, root: String, path: String, recursive: Boolean = false, expectedSha256: String? = null): String {
-        val result = runtime.requestAt(target,if(kind=="delete") "files.delete" else "files.prepare_overwrite",buildJsonObject { put("root",root);put("path",path);if(kind=="delete")put("recursive",recursive);expectedSha256?.let { put("expectedSha256",it) } })
+    private fun deletionTarget(target: RuntimeTransferTarget): FileActionTarget = object : FileActionTarget {
+        override fun checkCurrent() = runtime.checkTransferTarget(target)
+        override suspend fun request(tool: String, args: JsonObject): String = runtime.requestAt(target, tool, args)
+        override suspend fun approveFile(args: JsonObject): String = runtime.approveFileAt(target, args)
+    }
+
+    private suspend fun approveOverwrite(target: RuntimeTransferTarget, token: Long, root: String, path: String, expectedSha256: String?): String {
+        val result = runtime.requestAt(target, "files.prepare_overwrite", buildJsonObject {
+            put("root", root); put("path", path); expectedSha256?.let { put("expectedSha256", it) }
+        })
         val proposal = json.decodeFromString<FileActionProposal>(result)
-        check(proposal.kind==kind && proposal.root==root && proposal.path==path && proposal.approvalRequired &&
-            (kind!="delete" || proposal.recursive==recursive)) { "操作确认信息不匹配" }
-        return approveProposal(target,token,proposal)
+        check(proposal.kind == "overwrite" && proposal.root == root && proposal.path == path && proposal.approvalRequired) { "操作确认信息不匹配" }
+        return approveProposal(target, token, proposal)
     }
     private suspend fun approveProposal(target: RuntimeTransferTarget, token: Long, proposal: FileActionProposal): String {
         runtime.checkTransferTarget(target)
@@ -41,13 +48,25 @@ class FileTransferController(private val scope: CoroutineScope, private val runt
             update(token) { it.copy(proposal=null) }
         }
     }
+    private suspend fun confirmDeletion(target: RuntimeTransferTarget, token: Long, proposal: FileActionProposal): String {
+        val pending = CompletableDeferred<Boolean>()
+        approval = pending
+        update(token) { it.copy(phase = "awaiting_approval", proposal = proposal, root = proposal.root, path = proposal.path) }
+        try {
+            return deletionTarget(target).submitDeletion(proposal) { pending.await() }
+        } finally {
+            if (approval === pending) approval = null
+            update(token) { it.copy(proposal = null) }
+        }
+    }
+
     fun reviewPending(available: Boolean) {
         if(!available) return
         start("downloads","", "delete") { token ->
             val target=runtime.transferTarget()
             val proposals=json.decodeFromString<List<FileActionProposal>>(runtime.requestAt(target,"files.pending",JsonObject(emptyMap())))
             val proposal=proposals.firstOrNull { it.kind=="delete" } ?: error("没有待确认的删除操作")
-            runDeletion(target,token,approveProposal(target,token,proposal))
+            deletionTarget(target).runDeletion(confirmDeletion(target, token, proposal), proposal) { progress(token, it) }
         }
     }
     private var source: UploadSource? = null
@@ -93,7 +112,7 @@ class FileTransferController(private val scope: CoroutineScope, private val runt
                 } } catch(error:Exception) { currentCoroutineContext().ensureActive();throw error } finally { monitor.cancel();sourceGuard.close() }
             }
             runtime.checkTransferTarget(target)
-            val overwriteToken=if(overwrite) { json.parseToJsonElement(approve(target,token,"overwrite",root,path,expectedSha256=expectedSha256)).jsonObject.getValue("id").jsonPrimitive.content } else null
+            val overwriteToken=if(overwrite) { json.parseToJsonElement(approveOverwrite(target, token, root, path, expectedSha256)).jsonObject.getValue("id").jsonPrimitive.content } else null
             client.uploadAt(target,path,prepared.first,prepared.second,source.open,root,overwriteToken) { progress(token,it) }
         }
     }
@@ -101,32 +120,11 @@ class FileTransferController(private val scope: CoroutineScope, private val runt
         if (!available || path.isEmpty()) return
         start(root,path,"delete") { token ->
             val target=runtime.transferTarget()
-            try { runDeletion(target,token,approve(target,token,"delete",root,path,recursive)) }
-            finally { if(token==generation)onComplete() }
-        }
-    }
-    private suspend fun runDeletion(target: RuntimeTransferTarget, token: Long, response: String) {
-        runtime.checkTransferTarget(target)
-        var task=json.decodeFromString<TransferProgress>(response)
-        check(task.direction=="delete") { "删除任务响应不匹配" }
-        val taskId=task.id
-        val taskRoot=task.root
-        try {
-            while(true) {
-                runtime.checkTransferTarget(target)
-                progress(token,task)
-                if(task.phase in listOf("completed","failed","cancelled")) break
-                delay(300)
-                val next=json.decodeFromString<TransferProgress>(runtime.requestAt(target,"task.progress",buildJsonObject { put("id",taskId) }))
-                check(next.id==taskId && next.direction=="delete" && next.root==taskRoot) { "删除任务响应不匹配" }
-                task=next
-            }
-            check(task.phase=="completed") { task.error ?: "删除未完成" }
-        } catch(e:Exception) {
-            if(task.phase !in listOf("completed","failed","cancelled")) {
-                withContext(NonCancellable) { withTimeoutOrNull(5000) { runCatching { runtime.checkTransferTarget(target);runtime.requestAt(target,"task.cancel",buildJsonObject { put("id",taskId) }) } } }
-            }
-            throw e
+            try {
+                val connection = deletionTarget(target)
+                val proposal = connection.prepareDeletion(root, path, recursive)
+                connection.runDeletion(confirmDeletion(target, token, proposal), proposal) { progress(token, it) }
+            } finally { if (token == generation) onComplete() }
         }
     }
     fun download(root: String, path: String, cache: File, available: Boolean) {

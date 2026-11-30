@@ -43,7 +43,7 @@ fun ApplicationLibraryPanel(apps: List<InstalledApp>, favorites: List<String>, c
                     ManagementIconButton(ManagementIcons.Refresh, "刷新应用列表", connected && !loading && !actionsBusy, "library-refresh", onRefresh)
                     if (onMove != null || onClearRecent != null) Box {
                         ManagementIconButton(ManagementIcons.More, "常用应用工具", tag = "library-tools") { menu = true }
-                        DropdownMenu(menu, { menu = false }) {
+                        ManagementDropdownMenu(menu, { menu = false }) {
                             if (onMove != null) DropdownMenuItem(text = { Text(if (sorting) "完成排序" else "调整收藏顺序") }, enabled = favorites.isNotEmpty(), onClick = { sorting = !sorting; menu = false })
                             if (onClearRecent != null) DropdownMenuItem(text = { Text("清空最近记录") }, enabled = recent.isNotEmpty(), onClick = { onClearRecent(); menu = false })
                         }

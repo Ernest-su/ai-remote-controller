@@ -70,6 +70,45 @@ class ConnectionRecoveryIntegrationTest {
             devices.remove("recovery-runtime-fixture")
         }
     }
+    @Test fun knownServiceTriesDiscoveredSavedAndDefaultAdbPorts() = runBlocking {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val devices = DeviceStore(context)
+        val endpoint = MockWebServer().apply {
+            enqueue(MockResponse().setResponseCode(503))
+            start()
+        }
+        val known = RememberedDevice(
+            "port-recovery-fixture", "Port recovery", ConnectionMethod.TCP, "127.0.0.1",
+            adbPort = 16666, runtimePort = endpoint.port, lastConnectedAt = 1,
+        )
+        devices.remember(known)
+        val owner = ViewModelStore()
+        val attempts = mutableListOf<Int?>()
+        try {
+            lateinit var model: RemoteViewModel
+            instrumentation.runOnMainSync {
+                model = RemoteViewModel(context.applicationContext as Application, adbConnectionFactory = {
+                    attempts += it.adbPort
+                    throw java.io.IOException("connection refused")
+                })
+                owner.put("port-recovery", model)
+                model.discovered(DiscoveredService(known.name, "127.0.0.1", endpoint.port,
+                    mapOf("id" to known.id)), adbPort = 15555)
+            }
+            withTimeout(10_000) {
+                while (model.state.value.manualConnectionTarget == null) delay(20)
+            }
+            assertEquals(listOf(15555, 16666, 5555), attempts)
+            assertEquals(ManualConnectionTarget("127.0.0.1", 15555, endpoint.port),
+                model.state.value.manualConnectionTarget)
+        } finally {
+            instrumentation.runOnMainSync { owner.clear() }
+            endpoint.shutdown()
+            devices.remove(known.id)
+        }
+    }
+
     @Test fun stalledAdbShowsWaitingAndShortRetryReasonWithoutOpeningTheForm() = runBlocking {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
@@ -161,6 +200,51 @@ class ConnectionRecoveryIntegrationTest {
             old.shutdown(); next.shutdown()
         }
     }
+    @Test fun choosingAnotherDeviceWaitsForThePreviousAdbCleanup() = runBlocking {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val old = readyServer("old-adb-cleanup")
+        val next = readyServer("new-adb-cleanup")
+        val cleanupStarted = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val release = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val owner = ViewModelStore()
+        lateinit var model: RemoteViewModel
+        old.dispatcher = object : okhttp3.mockwebserver.Dispatcher() {
+            override fun dispatch(request: okhttp3.mockwebserver.RecordedRequest) = MockResponse().setResponseCode(503)
+        }
+        try {
+            instrumentation.runOnMainSync {
+                model = RemoteViewModel(context.applicationContext as Application, adbConnectionFactory = {
+                    withContext(kotlinx.coroutines.NonCancellable) {
+                        cleanupStarted.complete(Unit)
+                        release.await()
+                    }
+                    error("Retired test connection")
+                })
+                owner.put("wait-for-cleanup", model)
+                model.discovered(DiscoveredService("Old target", "127.0.0.1", old.port, emptyMap()))
+            }
+            withTimeout(5000) { cleanupStarted.await() }
+            instrumentation.runOnMainSync {
+                model.discovered(DiscoveredService("New target", "127.0.0.1", next.port, emptyMap()))
+            }
+            withTimeout(3000) {
+                while (model.state.value.status != "正在结束上一次连接…") delay(20)
+            }
+            assertEquals(0, next.requestCount)
+            release.complete(Unit)
+            withTimeout(5000) {
+                while (model.state.value.busy || model.state.value.selected != "new-adb-cleanup") delay(20)
+            }
+            assertTrue(model.state.value.connected)
+        } finally {
+            release.complete(Unit)
+            instrumentation.runOnMainSync { owner.clear() }
+            old.shutdown()
+            next.shutdown()
+        }
+    }
+
     @Test fun stalledRecoveryDeadlineReleasesBusyAndAllowsAnotherTarget() = runBlocking {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
@@ -236,10 +320,14 @@ class ConnectionRecoveryIntegrationTest {
         override val state=kotlinx.coroutines.flow.MutableStateFlow<ernest.ascrcpy.adb.AdbConnectionState>(
             ernest.ascrcpy.adb.AdbConnectionState.Connected(ernest.ascrcpy.adb.AdbDevice(ernest.ascrcpy.adb.AdbEndpoint("127.0.0.1",5566),"fixture",emptyMap())))
         var failProbe=false; var statuses=0
+        var deviceId = "management-fixture"
+        var stops = 0
         override suspend fun shell(command:String):ernest.ascrcpy.adb.AdbCommandResult {
             val result=when {
                 command=="true" -> {if(failProbe)throw java.io.IOException("stale channel");""}
                 command=="id -u" -> "2000"
+                command.contains("state/device-id") -> deviceId
+                command.contains("service stop") -> { stops++; "{}" }
                 command.contains("service status") -> {statuses++;"{\"ready\":true,\"running\":true}"}
                 else -> ""
             }
@@ -273,7 +361,83 @@ class ConnectionRecoveryIntegrationTest {
             assertEquals(2,clients.size);assertEquals(1,clients[0].statuses);assertEquals(1,clients[1].statuses)
             assertTrue(model.state.value.connected);assertEquals(requests,server.requestCount)
             withTimeout(1000){while(model.adbStatus.value!="已连接")delay(20)}
+            instrumentation.runOnMainSync {
+                clients.last().deviceId = "different-device"
+                model.stopService()
+            }
+            withTimeout(3000) { while (model.state.value.busy) delay(20) }
+            assertEquals(0, clients.sumOf { it.stops })
+            assertTrue(model.state.value.connected)
+            assertEquals(RuntimeDeviceChanged().message, model.state.value.status)
+            assertEquals(RuntimeDeviceChanged().message, model.state.value.output)
         } finally {instrumentation.runOnMainSync{owner.clear()};server.shutdown()}
+    }
+
+    @Test fun rootPreferenceIsSavedAndRestartFailureAppearsOnPermissionsPage() = runBlocking {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val preferences = context.getSharedPreferences("runtime-release", 0)
+        val previous = preferences.all["prefer-root"] as? Boolean
+        val server = readyServer("management-fixture")
+        val owner = ViewModelStore()
+        lateinit var model: RemoteViewModel
+        try {
+            instrumentation.runOnMainSync {
+                model = RemoteViewModel(context.applicationContext as Application, adbConnectionFactory = {
+                    AdbSession(ManagementClient().apply { deviceId = "different-device" }, "127.0.0.1", 5566, null)
+                })
+                owner.put("root-feedback", model)
+                model.discovered(DiscoveredService("fixture", "127.0.0.1", server.port, emptyMap()), adbPort = 5566)
+            }
+            withTimeout(5000) { while (!model.state.value.connected || model.state.value.busy) delay(20) }
+            val requested = !model.state.value.preferRoot
+            instrumentation.runOnMainSync { model.setPreferRoot(requested) }
+            withTimeout(3000) { while (model.state.value.busy) delay(20) }
+            assertTrue(model.state.value.connected)
+            assertEquals(requested, preferences.getBoolean("prefer-root", !requested))
+            assertEquals("设置已保存，未能更新目标服务：${RuntimeDeviceChanged().message}", model.state.value.rootPreferenceFeedback)
+        } finally {
+            instrumentation.runOnMainSync { owner.clear() }
+            preferences.edit().apply {
+                if (previous == null) remove("prefer-root") else putBoolean("prefer-root", previous)
+            }.commit()
+            server.shutdown()
+        }
+    }
+
+    @Test fun wirelessServiceManagementRecoversWithoutSavedAdbPort() = runBlocking {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val server = readyServer("management-fixture")
+        val device = RememberedDevice(
+            "management-fixture", "wireless fixture", ConnectionMethod.WIRELESS_CODE,
+            host = "127.0.0.1", wirelessGuid = "fixture-guid", runtimePort = server.port, lastConnectedAt = 1,
+        )
+        val devices = DeviceStore(context)
+        devices.remember(device)
+        val owner = ViewModelStore()
+        val client = ManagementClient()
+        lateinit var model: RemoteViewModel
+        try {
+            instrumentation.runOnMainSync {
+                model = RemoteViewModel(context.applicationContext as Application, adbConnectionFactory = { target ->
+                    assertEquals(device.wirelessGuid, target.wirelessGuid)
+                    assertNull(target.adbPort)
+                    AdbSession(client, "127.0.0.1", 5566, target.wirelessGuid)
+                })
+                owner.put("wireless-management", model)
+            }
+            withTimeout(10_000) { while (!model.state.value.connected || model.state.value.busy) delay(20) }
+            instrumentation.runOnMainSync { model.serviceStatus() }
+            withTimeout(5_000) { while (model.state.value.busy) delay(20) }
+            assertEquals(1, client.statuses)
+            assertEquals(5566, devices.read().single().adbPort)
+            assertEquals(device.wirelessGuid, devices.read().single().wirelessGuid)
+            assertTrue(model.state.value.connected)
+        } finally {
+            instrumentation.runOnMainSync { owner.clear() }
+            server.shutdown()
+        }
     }
 
 }

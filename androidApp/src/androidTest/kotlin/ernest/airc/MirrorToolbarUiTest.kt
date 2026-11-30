@@ -97,6 +97,11 @@ class MirrorToolbarUiTest {
         screenshot("mirror-floating-light")
         compose.runOnIdle {dark=true}
         screenshot("mirror-floating-dark")
+        compose.onNodeWithTag("mirror-tv-input-open").assertContentDescriptionEquals("电视输入").performClick()
+        compose.onNodeWithTag("mirror-tv-input").assertExists()
+        compose.onNodeWithTag("mirror-tv-input-close").performClick()
+        compose.onNodeWithTag("mirror-tv-input").assertDoesNotExist()
+        assertSame(before,surface())
         compose.onNodeWithTag("mirror-exit-fullscreen").assertContentDescriptionEquals("退出全屏")
         compose.onNodeWithText("退出全屏").assertDoesNotExist()
         compose.onNodeWithTag("mirror-close-remote").performClick()

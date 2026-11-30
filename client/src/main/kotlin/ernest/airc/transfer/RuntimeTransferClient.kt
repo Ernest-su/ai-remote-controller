@@ -37,14 +37,14 @@ class RuntimeTransferClient(private val runtime: RuntimeConnection) : AutoClosea
         var task: TransferProgress? = null
         var temporary: File? = null
         try {
-            var current = command(target,"task.start",buildJsonObject { put("root",root);put("direction","download");put("path",path) })
-            task = current; onProgress(current)
-            while (current.phase == "hashing") {
-                delay(500)
-                current = command(target,"task.progress",buildJsonObject { put("id",current.id) }); onProgress(current)
+            val connection = object : FileBrowserTarget {
+                override fun checkCurrent() = runtime.checkTransferTarget(target)
+                override suspend fun request(tool: String, args: JsonObject): String = runtime.requestAt(target, tool, args)
             }
-            check(current.phase == "ready" && current.sha256?.matches(Regex("[a-f0-9]{64}")) == true) { current.error ?: "下载任务尚未就绪" }
-            check(validTargetFileName(current.name)) { "无效目标文件名" }
+            val current = connection.prepareDownload(root, path) {
+                task = it
+                onProgress(it)
+            }
             check(temporaryDirectory.isDirectory || temporaryDirectory.mkdirs()) { "无法创建下载缓存目录" }
             val output = File.createTempFile("airc-download-", ".part", temporaryDirectory); temporary = output
             val expected = current

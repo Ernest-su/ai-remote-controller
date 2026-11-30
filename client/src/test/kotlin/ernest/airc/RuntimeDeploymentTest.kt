@@ -1,5 +1,6 @@
 package ernest.airc
 
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -152,6 +153,29 @@ class RuntimeDeploymentTest {
             ready(binary, directory, port)
         } finally { if (binary.exists()) control(binary, directory, "stop", port) }
     }
+    @Test fun automaticUpgradePreservesRootServiceWhenSuToShellIsUnavailable() {
+        val directory = temporary.newFolder()
+        val binary = hostBinary().copyTo(File(directory, "airc-runtime")).apply { setExecutable(true) }
+        val port = freePort()
+        val (tools, trace) = privilegeTools(oldRoot = true, allowShell = false)
+        try {
+            control(binary, directory, "start", port)
+            val original = Json.parseToJsonElement(ready(binary, directory, port)).jsonObject.getValue("deviceId")
+            File(directory, ".root-mode").writeText("")
+            hostBinary().copyTo(File(directory, "airc-runtime.next"))
+            val privilege = runBlocking {
+                RuntimePrivilege.detectForDeployment(directory.path, newInstallPrefersRoot = false) { probe ->
+                    if (probe == "id -u") "0" else command("sh", "-c", probe)
+                }
+            }
+            val result = runTransaction(directory, port, privilege, tools)
+            assertEquals(result.second, 0, result.first)
+            assertTrue(File(directory, ".root-mode").exists())
+            assertFalse(trace.readText().contains("shell-start"))
+            assertEquals(original, Json.parseToJsonElement(ready(binary, directory, port)).jsonObject.getValue("deviceId"))
+        } finally { control(binary, directory, "stop", port) }
+    }
+
     @Test fun failedRootUpgradeRestoresOldShellServiceAndMode() {
         val directory = temporary.newFolder()
         val binary = hostBinary().copyTo(File(directory, "airc-runtime")).apply { setExecutable(true) }

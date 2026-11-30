@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>{% block title %}{{ name }}{% endblock %}</title>
+  <link rel="icon" href="{{ local }}/static/logo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="{{ local }}/static/style.css">
+  <script src="{{ local }}/static/app.js" defer></script>
+</head>
+<body data-status-url="{{ local }}/api/status" data-revision="{{ snapshot.revision }}">
+<header class="site-header"><div class="shell header-inner">
+  <a class="brand" href="{{ local }}/" aria-label="{{ name }}首页"><img src="{{ local }}/static/logo.svg" width="36" height="36" alt=""><span>{{ name }}</span></a>
+  <span class="header-note">为你的电视整理好应用</span>
+</div></header>
+<main class="shell">{% block content %}{% endblock %}</main>
+<footer class="shell site-footer"><span>由目录整理，随文件更新。</span><a href="{{ local }}/api/catalog">应用库 JSON</a></footer>
+<div class="update-notice" id="update-notice" hidden role="status">应用库内容已更新。<button type="button" data-reload>刷新列表</button></div>
+<div class="toast" id="toast" hidden role="status"></div>
+</body>
+</html>

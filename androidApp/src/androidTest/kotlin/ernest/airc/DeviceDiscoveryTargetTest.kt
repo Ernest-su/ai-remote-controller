@@ -24,7 +24,7 @@ class DeviceDiscoveryTargetTest {
         compose.onAllNodesWithTag("device-row-$host").assertCountEquals(1)
         compose.onNodeWithTag("device-row-$host").performScrollTo()
             .assert(hasAnyDescendant(hasText("ADB · 5555")))
-            .assert(hasAnyDescendant(hasText("局域网服务")))
+            .assert(hasAnyDescendant(hasText("局域网服务 ·", substring = true)))
         org.junit.Assert.assertFalse(model.state.value.connected)
         try {
             compose.onNode(hasText("连接") and hasAnyAncestor(hasTestTag("device-row-$host"))).performClick()

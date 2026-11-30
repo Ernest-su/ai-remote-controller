@@ -14,6 +14,19 @@ data class ModelProfile(
     override fun toString() = "ModelProfile(baseUrl=$baseUrl, model=$model, apiKey=<redacted>)"
 }
 
+fun ModelProfile.validateFields(requireModel: Boolean = false) {
+    require(apiKey.isNotBlank() && apiKey.length <= 8192 && apiKey.none { it.isISOControl() }) {
+        "请输入有效的 API Key"
+    }
+    require(model.length <= 256 && model.none { it.isISOControl() }) { "模型名称无效" }
+    if (requireModel) require(model.isNotBlank()) { "请选择或输入模型名称" }
+}
+
+fun ModelProfile.validated(canonicalize: (String) -> String, requireModel: Boolean = false): ModelProfile {
+    validateFields(requireModel)
+    return copy(baseUrl = canonicalize(baseUrl), apiKey = apiKey.trim(), model = model.trim())
+}
+
 @Serializable
 data class ModelProfileSnapshot(val profiles: List<ModelProfile> = emptyList(), val selectedUrl: String? = null)
 
@@ -34,11 +47,15 @@ fun interface ModelCatalog {
     suspend fun fetch(profile: ModelProfile): List<String>
 }
 
-interface ModelProfileActions {
+interface ModelDraftActions {
     val state: StateFlow<ModelProfileState>
     fun editUrl(value: String)
     fun editKey(value: String)
     fun editModel(value: String)
+}
+
+interface ModelProfileActions : ModelDraftActions {
+    val canFetch: Boolean get() = true
     fun select(url: String?)
     fun delete(url: String)
     fun save()

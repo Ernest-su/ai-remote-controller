@@ -2,7 +2,13 @@ package ernest.airc.desktop
 
 import ernest.airc.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -266,12 +272,50 @@ class DesktopUiTest {
     }
 
     @Test fun diagnosticPanelDistinguishesSkippedStagesAndReportsDuration() {
-        compose.setContent { RemoteTheme { NetworkDiagnosticsPanel(DiagnosticState(stages = listOf(
-            DiagnosticStage("runtime HTTP", DiagnosticOutcome.PASSED, 12, "协议通过"),
-            DiagnosticStage("mDNS", DiagnosticOutcome.SKIPPED, null, "未提供探测"))), true, {}, {}) } }
+        compose.setContent {
+            RemoteTheme {
+                DeviceDiagnosticsPanel(
+                    DiagnosticState(
+                        stages = listOf(
+                            DiagnosticStage("runtime HTTP", DiagnosticOutcome.PASSED, 12, "协议通过"),
+                            DiagnosticStage("mDNS", DiagnosticOutcome.SKIPPED, null, "未提供探测"),
+                        ),
+                        target = "old-device:19882",
+                    ),
+                    "new-device", "9876", null, null, true, { _, _ -> }, {},
+                )
+            }
+        }
+        compose.onNodeWithText("new-device:9876").assertExists()
+        compose.onNodeWithText("上次诊断目标 · old-device:19882").assertExists()
         compose.onNodeWithText("runtime HTTP · 通过 · 12ms").assertExists()
         compose.onNodeWithText("mDNS · 未检查").assertExists()
         compose.onNodeWithText("诊断服务连接").assertIsEnabled()
+    }
+
+    @Test fun diagnosticPanelKeepsEachAddressAndPortTogether() {
+        val saved = RememberedDevice("saved", "TV", ConnectionMethod.TCP,
+            host = "saved.local", runtimePort = 19912, lastConnectedAt = 1)
+        var livePort by mutableStateOf<Int?>(null)
+        var manualHost by mutableStateOf("")
+        var requested = ""
+        compose.setContent {
+            RemoteTheme {
+                DeviceDiagnosticsPanel(
+                    DiagnosticState(), manualHost, "9876", "live.local", livePort, true,
+                    { host, port -> requested = "$host:$port" }, {}, savedDevice = saved,
+                )
+            }
+        }
+        val diagnose = compose.onNodeWithText("诊断服务连接")
+        diagnose.performClick()
+        assertEquals("saved.local:19912", requested)
+        compose.runOnIdle { livePort = 19913 }
+        diagnose.performClick()
+        assertEquals("live.local:19913", requested)
+        compose.runOnIdle { manualHost = "manual.local" }
+        diagnose.performClick()
+        assertEquals("manual.local:9876", requested)
     }
 
     @Test fun screenshotPreviewAndOfflineStateExposeOnlyAvailableActions() {
@@ -293,6 +337,48 @@ class DesktopUiTest {
         compose.onNodeWithText("保存").performClick()
         assertEquals("客厅电视", saved)
         compose.onNodeWithText("设备显示名").assertDoesNotExist()
+    }
+
+    @Test fun returningToDevicesDoesNotRestoreAnOpenUnsubmittedNameEditor() {
+        var visible by mutableStateOf(true)
+        compose.setContent {
+            RemoteTheme {
+                val pages = rememberSaveableStateHolder()
+                if (visible) pages.SaveableStateProvider("devices") {
+                    DeviceNameEditor("fixture", "电视", true) { error("没有提交改名") }
+                }
+            }
+        }
+        compose.onNodeWithText("修改显示名").performClick()
+        compose.onNode(hasSetTextAction()).performTextReplacement("未保存名称")
+        compose.runOnIdle { visible = false }
+        compose.onNodeWithText("设备显示名").assertDoesNotExist()
+        compose.runOnIdle { visible = true }
+        compose.onNodeWithText("设备显示名").assertDoesNotExist()
+        compose.onNodeWithText("修改显示名").performClick()
+        compose.onNode(hasSetTextAction()).assertTextContains("电视")
+    }
+
+    @Test fun resultsPageKeepsItsReadingPositionWhenReopened() {
+        var visible by mutableStateOf(true)
+        val output = (1..100).joinToString("\n") { "结果第 $it 行" }
+        compose.setContent {
+            RemoteTheme {
+                val pages = rememberSaveableStateHolder()
+                if (visible) pages.SaveableStateProvider("RESULTS") {
+                    Box(Modifier.size(320.dp, 480.dp)) { RemoteResultsPage(output) }
+                }
+            }
+        }
+        val page = compose.onNodeWithTag("results-page")
+        page.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 600f) }
+        fun position() = page.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value()
+        val previous = position()
+        assertTrue(previous > 0)
+        compose.runOnIdle { visible = false }
+        page.assertDoesNotExist()
+        compose.runOnIdle { visible = true }
+        assertEquals(previous, position(), 0f)
     }
 
     @Test fun phoneProportionsNavigationOfflineActionsAndModelCacheWorkOnJvm() {

@@ -24,6 +24,8 @@ pub(super) struct ApkInfo {
     pub(super) version_code: u64,
     pub(super) version_name: Option<String>,
     pub(super) split: Option<String>,
+    pub(super) min_sdk: Option<u32>,
+    pub(super) abis: Vec<String>,
     pub(super) size_bytes: u64,
     pub(super) sha256: String,
     pub(super) signatures: Vec<signing::Signature>,
@@ -57,7 +59,7 @@ pub(super) fn inspect(
     }
     let directory = signing::directory(&mut file, before.len())?;
     let mut signatures = signing::inspect(&mut file, &directory)?;
-    let manifest = {
+    let (manifest, abis) = {
         file.seek(SeekFrom::Start(0))?;
         let mut archive = zip::ZipArchive::new(&mut file)?;
         if archive.len() != directory.entries || directory.size == 0 {
@@ -65,11 +67,20 @@ pub(super) fn inspect(
         }
         let mut manifests = 0;
         let mut v1 = false;
+        let mut abis = std::collections::BTreeSet::new();
         for index in 0..archive.len() {
             let entry = archive.by_index(index)?;
             let name = entry.name()?;
             if name == "AndroidManifest.xml" {
                 manifests += 1;
+            }
+            if let Some((abi, library)) = name
+                .strip_prefix("lib/")
+                .and_then(|path| path.split_once('/'))
+            {
+                if !abi.is_empty() && library.ends_with(".so") && !library.contains('/') {
+                    abis.insert(abi.to_owned());
+                }
             }
             let name = name.to_ascii_uppercase();
             if name.starts_with("META-INF/")
@@ -103,7 +114,10 @@ pub(super) fn inspect(
         if bytes.len() as u64 != expected || bytes.len() as u64 > MAX_MANIFEST {
             bail!("APK manifest length mismatch");
         }
-        manifest::parse(&bytes)?
+        if abis.is_empty() {
+            abis.insert("universal".into());
+        }
+        (manifest::parse(&bytes)?, abis.into_iter().collect())
     };
     file.seek(SeekFrom::Start(0))?;
     let mut hash = Sha256::new();
@@ -134,6 +148,8 @@ pub(super) fn inspect(
         version_code: manifest.version_code,
         version_name: manifest.version_name,
         split: manifest.split,
+        min_sdk: manifest.min_sdk,
+        abis,
         size_bytes: total,
         sha256: format!("{:x}", hash.finalize()),
         signatures,

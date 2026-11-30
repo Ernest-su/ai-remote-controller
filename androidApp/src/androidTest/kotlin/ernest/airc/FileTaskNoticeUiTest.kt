@@ -23,6 +23,63 @@ import java.io.File
 class FileTaskNoticeUiTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
+    @Test fun aPendingSaveAndCompletedDeletionKeepSeparateTaskEntries() {
+        val batch = BatchTransferState()
+        val upload = FileTransferState(operation = "upload", phase = "completed", noticeId = "upload-1")
+        val deletion = FileTransferState(operation = "delete", phase = "completed", noticeId = "delete-1")
+        val download = FileTransferState(operation = "download", phase = "completed", readyToSave = true, noticeId = "download-1")
+        val url = UrlDownloadState()
+        val storage = StorageAnalysisState()
+        val apk = ApkInspectionState(noticeId = "apk-1")
+        val install = AppInstallationState(noticeId = "install-1")
+        val media = FileMediaState()
+        val groups = fileTaskGroups(batch, upload, url, storage, apk, install, media, deletion, download)
+        val feedback = fileTaskFeedbacks(batch, upload, url, storage, apk, install, media, deletion, download)
+        assertEquals(2, groups.single { it.type == FileTaskType.APK }.count)
+        assertEquals("download:download-1", feedback.first().identity)
+        assertEquals("delete:delete-1", feedback.single { it.section == "delete" }.identity)
+        compose.setContent {
+            RemoteTheme {
+                FileBrowserPanel(
+                    FileBrowserState(loaded = true), true, {}, {}, {}, {}, {},
+                    taskGroups = groups, taskFeedbacks = feedback,
+                    transfer = { androidx.compose.material3.Text("任务详情:$it") },
+                )
+            }
+        }
+        compose.onNodeWithTag("files-task-message").assertTextEquals("文件已下载，可保存到本机")
+        compose.onNodeWithTag("files-task-view").performClick()
+        compose.onNodeWithText("任务详情:task:download").assertIsDisplayed()
+        compose.onNodeWithTag("file-task-tab-delete").performClick()
+        compose.onNodeWithText("任务详情:task:delete").assertIsDisplayed()
+    }
+
+    @Test fun dismissingOneTaskLeavesTheOtherNoticeAndBothResults() {
+        compose.setContent {
+            RemoteTheme {
+                FileBrowserPanel(
+                    FileBrowserState(loaded = true), true, {}, {}, {}, {}, {},
+                    taskSections = listOf("storage", "apk"),
+                    taskFeedbacks = listOf(
+                        fileTaskFeedback("storage", "存储分析结果已就绪", "first"),
+                        fileTaskFeedback("apk", "APK 信息已就绪", "second"),
+                    ),
+                    transfer = { androidx.compose.material3.Text("任务详情:$it") },
+                )
+            }
+        }
+        compose.onNodeWithTag("files-task-message").assertTextEquals("存储分析结果已就绪")
+        compose.onNodeWithTag("files-task-dismiss").performClick()
+        compose.onNodeWithTag("files-task-message").assertTextEquals("APK 信息已就绪")
+        compose.onNodeWithTag("files-task-view").performClick()
+        compose.onNodeWithText("任务详情:task:apk").assertIsDisplayed()
+        compose.onNodeWithTag("file-task-tab-storage").performClick()
+        compose.onNodeWithText("任务详情:task:storage").assertIsDisplayed()
+        compose.onNodeWithTag("files-tools-dialog-close").performClick()
+        compose.onNodeWithTag("files-task-dismiss").performClick()
+        compose.onNodeWithTag("files-task-notice").assertDoesNotExist()
+    }
+
     @Test fun dismissSurvivesProgressNavigationAndRestorationUntilNewTaskInBothThemes() {
         var dark by mutableStateOf(false)
         var show by mutableStateOf(true)
@@ -37,8 +94,8 @@ class FileTaskNoticeUiTest {
                     Surface(Modifier.width(320.dp).height(640.dp), color = RemoteColors.Background) {
                         if (show) pages.SaveableStateProvider("files") {
                             FileBrowserPanel(FileBrowserState(loaded = true), true, {}, {}, {}, {}, {},
-                                operationMessage = message, operationSection = "storage", taskSections = listOf("storage"), operationActive = active,
-                                operationNoticeIds = listOf(identity), transfer = { androidx.compose.material3.Text("任务详情:$it") })
+                                operationSection = "storage", taskSections = listOf("storage"), operationActive = active,
+                                taskFeedbacks = listOf(fileTaskFeedback("storage", message, identity)), transfer = { androidx.compose.material3.Text("任务详情:$it") })
                         }
                     }
                 }

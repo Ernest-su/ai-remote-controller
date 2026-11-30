@@ -6,6 +6,8 @@ flowchart LR
   Phone -->|遥控：WebSocket| Runtime[airc-runtime]
   Desktop[Compose JVM 桌面] -->|宿主机 adb| Target
   Desktop -->|共享 WebSocket 客户端| Runtime
+  Harmony[HarmonyOS 控制端] -->|遥控：HTTP / WebSocket| Runtime
+  Harmony -->|安装和更新：TCP ADB| Target
   Runtime -->|独立 mDNS 广播| Phone
   Runtime --> Tools[Android 工具]
   Runtime -->|文本| Provider[模型]
@@ -16,9 +18,10 @@ flowchart LR
 | --- | --- |
 | `shared/` | KMP commonMain 的协议、设备历史、发布清单与验证；Android/JVM 目标 |
 | `sharedUi/` | Android/JVM 共用主题、模型编辑、应用列表、触控板、数字键盘与导航枚举 |
-| `client/` | Android/JVM 共用的连接、模型配置与业务控制器 |
+| `client/` | Android/JVM 共用的连接、模型服务 HTTP 客户端与业务适配 |
 | `androidApp/` | Android Activity、ADB 库、NSD、Keystore、设备页与安装器 |
 | `desktopApp/` | KMP JVM Compose 窗口、宿主机 adb、桌面私有存储与 JVM UI/真实目标联调 |
+| `harmonyApp/` | 独立 CPF Gradle 与 Hvigor 工程，用 Kotlin/Native 与 Compose 编译共享源码，经 ArkTS 宿主接入 Network Kit |
 | `runtime/` | Rust HTTP/WS、mDNS、工具、LLM 与后台生命周期 |
 | `scripts/` | ABI 构建、签名发布准备、本地验收 |
 | `docs/` | 面向使用者、集成者与贡献者的文档源码 |
@@ -31,7 +34,9 @@ flowchart LR
 
 ## 后续平台
 
-iOS/鸿蒙目前没有实现。共享模型不依赖 Android UI；新增平台需要实现网络、发现与持久化适配，并明确对应平台能否提供 ADB 安装通道。不能把 KMP 共享协议视为所有平台能力已经可用。
+多配置编辑控制器位于 `shared/commonMain`，负责草稿、按地址切换、保存顺序、模型列表缓存和同步反馈。URL 规范化、模型服务请求和安全存储由平台适配器提供。
+
+鸿蒙控制端可通过 mDNS、IPv4 网段扫描、已保存设备或手动地址连接 runtime，支持遥控按键、应用列表与启动、文字任务。Kotlin 使用 `shared/commonMain` 的协议模型和 `sharedUi/commonMain` 的主题、遥控器首页布局、状态区、连接徽标、导航状态、媒体与导航按键组、文字输入、功能网格、设备列表与连接表单、文件浏览、应用管理与详情、文字指令、模型配置、服务管理、运行权限、设备信息、执行结果、使用帮助、播放控制、定时操作、游戏手柄、触控板、外观设置和关于、方向盘及数字键盘。在线文档在 ArkWeb 内打开，返回时保留来源 Compose 页面。ArkTS 宿主管理 Network Kit 连接，原生桥传送文本帧，Kotlin 负责协议校验、请求回执和界面状态。传统 TCP ADB 由鸿蒙 Network Kit 与 Crypto Architecture Kit 提供套接字和 RSA。无线调试复用同一 RSA 身份，BoringSSL 提供 TLS 1.3、SPAKE2 和配对加密，Network Kit 负责 mDNS 服务发现。Kotlin 部署复用配套清单与事务脚本。USB 由现有平台提供。iOS 尚未实现。
 
 ## 设计参考
 
@@ -67,7 +72,7 @@ GamepadBridge 是随二进制嵌入的短时输入适配，标准 GAMEPAD 键与
 
 应用缓存处理在 app_actions/cache 独立管理提案、权限检查、身份核对和专用缓存删除包管理器任务。AppCacheBridge 探测当前 caller 的实际缓存权限，并通过 deleteApplicationCacheFilesAsUser 发起指定用户的缓存删除，核对异步回调包名与完成结果，不调用应用数据清除接口；模型只能准备/查询，approve_cache 由客户端人工确认。客户端 AppCacheController 与共享 AppCachePanel 独立于卸载流程。
 
-Android 动态预览使用 ascrcpy 的 ADB/scrcpy 与系统 MediaCodec。JVM 桌面只提供单张截图。
+Android 动态预览使用 ascrcpy 的 ADB/scrcpy 与系统 MediaCodec。鸿蒙高帧率镜像复用同一版本的 scrcpy-server 4.0，以及 `shared/commonMain` 的会话参数、视频帧解析和触控消息编码。鸿蒙通过 ArkTS 的 ADB 桥接收视频，用原生 H.264 解码器输出画面。两端复用 Compose 悬浮遥控及其布局与拖动交互。JVM 桌面提供单张截图。
 
 Rust 的 H.264 工具协议由 `screen_mirror` 管理 screenrecord 会话、子进程组、捕获锁与 HTTP 背压流；传输归属、背压和取消通过不依赖客户端解码器的协议测试验证。此工具不提供 Android 或桌面页面入口。
 

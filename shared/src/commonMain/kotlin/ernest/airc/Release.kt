@@ -1,6 +1,26 @@
 package ernest.airc
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+
+@Serializable
+data class SignedRuntimeManifest(val manifest: String, val signature: String)
+
+/** Project-owned release endpoint and trust root, compiled into each control app. */
+object RuntimeReleaseSource {
+    const val GITHUB_REPOSITORY = "https://github.com/Ernest-su/ai-remote-controller"
+    const val MANIFEST_PATH = "/releases/latest/download/manifest.json"
+    const val MAX_MANIFEST_BYTES = 256 * 1024
+    const val MAX_SIGNATURE_BYTES = 4096
+    const val PUBLIC_KEY_DER = "MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAzyLDjfxcoVK+/dEdQo/f60KocUjrSfkhqMnpyyU+gJotgp+JqSuKznGrtn6gXkkwTWtUqwlbdHSw+j/xYdsXJkbexuwlT83isln86vIn+ZusBq9HmCyim45ETPC5K7Tlt8jZFJBHmJ4SWTASQlwWEtiB8ManRI/p3S7xwBK7kxCFWHPX0s04aniFLOgEPoYcFaRTaHxBuVbvOoNPpAlIxcnWIvw7IW8jUL4eRTKF0WYJFwoaC62sCPixu90KH3Kdxbw59LmJDZ89Z1dP0eKOEx5lrCcRfsNWgYO8VDTyC0wvpeiGxwvMHeVPv9+MKN74fgMzjC//6rL4BA4cD/o0B7btIBHLYnJHLEkvSBHm/MT32TEl374QjrFRcqGhKEjlE9Jt4jaBx4uMVVllGl/YUaZ5Lqx+EoeAmzmHauS1mFSnzAYbTbwFcx7H1ZdnQACKUzQiSINt9piMUbAXawytVoUQPVx6rW8BtO/UDx3AUnVt9s6g8llYdeKcDoc4axsPAgMBAAE="
+
+    private val json = Json { ignoreUnknownKeys = true }
+
+    /** Call only after verifying the signature over the original manifest bytes. */
+    fun decodeVerified(manifest: ByteArray, appVersionCode: Int): RuntimeRelease =
+        json.decodeFromString<RuntimeRelease>(manifest.decodeToString(throwOnInvalidSequence = true))
+            .also { it.validate(appVersionCode, online = true) }
+}
 
 @Serializable
 data class RuntimeAsset(val abi: String, val file: String, val sha256: String, val size: Long, val url: String? = null)

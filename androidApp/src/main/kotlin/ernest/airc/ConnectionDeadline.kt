@@ -6,13 +6,15 @@ import java.io.InputStream
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
 
+internal const val RuntimeAssetDownloadTimeoutMillis = 600_000L
+
 internal enum class ConnectionStage(val label: String, val maximumMillis: Long, val idleMillis: Long = maximumMillis) {
     CONNECT("连接 ADB 与等待授权", 45_000),
     PAIR("无线调试配对", 45_000),
     QR("等待二维码扫描", 180_000),
     DISCOVER("发现无线调试端口", 25_000),
     PREPARE("检查目标运行环境", 60_000),
-    DOWNLOAD("下载配套程序", 300_000, 30_000),
+    DOWNLOAD("下载配套程序", RuntimeAssetDownloadTimeoutMillis, 30_000),
     VERIFY("校验本地程序", 60_000),
     WAIT("等待目标部署收尾", 100_000),
     COMPRESS("准备本地压缩程序", 120_000),

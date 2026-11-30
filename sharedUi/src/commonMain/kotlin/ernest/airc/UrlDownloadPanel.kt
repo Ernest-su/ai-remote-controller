@@ -16,8 +16,9 @@ fun UrlDownloadPanel(
     onUrl: (String) -> Unit, onName: (String) -> Unit, onStart: () -> Unit, onCancel: () -> Unit,
     onDefaultDirectory: () -> Unit, conflictActions: UrlDownloadConflictActions? = null, tasksOnly: Boolean = false, directoryPicker: @Composable (() -> Unit) -> Unit,
 ) {
-    UrlDownloadConflictDialogs(state, available, conflictActions)
     var picking by rememberSaveable { mutableStateOf(false) }
+    FileTaskBackHandler(picking && !tasksOnly) { picking = false }
+    UrlDownloadConflictDialogs(state, available, conflictActions)
     if(picking && !tasksOnly) {
         Text("选择被控设备保存目录", style = MaterialTheme.typography.titleMedium)
         OutlinedButton({ picking = false }, shape = MaterialTheme.shapes.small, modifier = Modifier.heightIn(min = 48.dp)) { Text("返回下载表单") }
