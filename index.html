@@ -6,7 +6,7 @@
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       
-        <meta name="description" content="Android AI 遥控器、目标设备 runtime 与开发文档">
+        <meta name="description" content="Android 与鸿蒙控制端、Android 被控端 runtime 与开发文档">
       
       
       
@@ -76,7 +76,7 @@
     <div data-md-component="skip">
       
         
-        <a href="#ai" class="md-skip">
+        <a href="#ai-airc" class="md-skip">
           跳转至
         </a>
       
@@ -323,7 +323,7 @@
   <a href="#_1" class="md-nav__link">
     <span class="md-ellipsis">
       
-        从哪里开始
+        选择控制端
       
     </span>
   </a>
@@ -334,7 +334,7 @@
   <a href="#_2" class="md-nav__link">
     <span class="md-ellipsis">
       
-        当前支持
+        使用与开发
       
     </span>
   </a>
@@ -443,34 +443,6 @@
     
   
     连接设备
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
-      <a href="guide/desktop/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    桌面测试工具
   
 
     
@@ -687,6 +659,34 @@
   
   
     <li class="md-nav__item">
+      <a href="guide/app-library-server/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    自建应用库
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="guide/cache/" class="md-nav__link">
         
   
@@ -779,6 +779,34 @@
     
   
     系统管理
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="guide/desktop/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    桌面测试工具
   
 
     
@@ -1119,7 +1147,7 @@
   <span class="md-ellipsis">
     
   
-    构建
+    构建与安装（APK、HAP、runtime）
   
 
     
@@ -1369,7 +1397,7 @@
   <a href="#_1" class="md-nav__link">
     <span class="md-ellipsis">
       
-        从哪里开始
+        选择控制端
       
     </span>
   </a>
@@ -1380,7 +1408,7 @@
   <a href="#_2" class="md-nav__link">
     <span class="md-ellipsis">
       
-        当前支持
+        使用与开发
       
     </span>
   </a>
@@ -1407,52 +1435,40 @@
   
 
 
-<h1 id="ai">AI 遥控<a class="headerlink" href="#ai" title="Permanent link">&para;</a></h1>
-<p>AIRC 将 Android 手机变成既能按键操作、也能执行自然语言任务的遥控器。手机通过 ADB 安装目标端程序，随后通过局域网 WebSocket 通信；目标端单独发布 mDNS 服务供手机发现。</p>
-<p><img alt="遥控器界面" src="assets/remote-screen.png" width="320" /></p>
-<h2 id="_1">从哪里开始<a class="headerlink" href="#_1" title="Permanent link">&para;</a></h2>
-<ul>
-<li>第一次使用：阅读<a href="getting-started/">快速开始</a>，然后<a href="guide/connections/">连接目标设备</a>。</li>
-<li>使用 AI：阅读<a href="guide/remote/">遥控与文字</a>与<a href="guide/models/">模型配置</a>。</li>
-<li>管理目标程序：阅读<a href="guide/services/">服务与更新</a>。</li>
-<li>集成或贡献：阅读<a href="development/architecture/">架构</a>、<a href="protocol/">协议</a>与<a href="development/build/">开发构建</a>。</li>
-</ul>
-<h2 id="_2">当前支持<a class="headerlink" href="#_2" title="Permanent link">&para;</a></h2>
+<h1 id="ai-airc">AI 遥控 · AIRC<a class="headerlink" href="#ai-airc" title="Permanent link">&para;</a></h1>
+<p>用 Android 或鸿蒙手机遥控 Android 电视、机顶盒与其他支持 ADB 的 Android 设备。连接后可以直接操作按键、浏览文件和应用，或配置模型用自然语言执行任务。</p>
+<p><img alt="Android 控制端的遥控器" src="assets/remote-screen.png" width="320" /></p>
+<h2 id="_1">选择控制端<a class="headerlink" href="#_1" title="Permanent link">&para;</a></h2>
 <table>
 <thead>
 <tr>
-<th>项目</th>
-<th>范围</th>
+<th>控制端</th>
+<th>安装与运行</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td>控制端</td>
-<td>Android 8.0 / API 26 及以上，包名 <code>ernest.airc</code></td>
+<td>Android 8.0 / API 26 及以上（<code>ernest.airc</code>）</td>
+<td><a href="getting-started/#android-install">安装 Android APK</a></td>
 </tr>
 <tr>
-<td>目标程序</td>
-<td>Android ARM64、ARMv7、x86_64，最低 API 26</td>
+<td>鸿蒙（<code>ernest.airc.hos</code>）</td>
+<td><a href="development/build/#build-install-hap">构建 HAP，在模拟器运行或签名安装真机</a></td>
 </tr>
 <tr>
-<td>连接</td>
-<td>目标 TCP ADB、Android 无线配对码、二维码；后续可直接连接健康 runtime</td>
-</tr>
-<tr>
-<td>发现与通信</td>
-<td>IPv4 局域网、独立 <code>_airc._tcp.</code> mDNS、WebSocket</td>
-</tr>
-<tr>
-<td>AI</td>
-<td>兼容 chat completions 工具调用的服务</td>
-</tr>
-<tr>
-<td>未来平台</td>
-<td>KMP 共享协议；iOS、鸿蒙尚未实现</td>
+<td>JVM 桌面测试工具</td>
+<td><a href="guide/desktop/">启动桌面工具</a></td>
 </tr>
 </tbody>
 </table>
-<p>生产签名 APK 从 <a href="https://github.com/Ernest-su/ai-remote-controller/releases">GitHub Releases</a> 获取；尚无公开版本时可按<a href="getting-started/">快速开始</a>从源码构建。功能与使用限制见对应使用指南。项目原创代码使用 MIT License，第三方组件保留原许可证。</p>
+<p>被控端为支持 ADB 的 Android 设备。配套 runtime 提供 ARM64、ARMv7 和 x86_64 构建，以 Android API 24 为构建下限。具体功能取决于目标系统版本和权限。</p>
+<h2 id="_2">使用与开发<a class="headerlink" href="#_2" title="Permanent link">&para;</a></h2>
+<ul>
+<li>第一次使用从<a href="getting-started/">快速开始</a>进入，按<a href="guide/connections/">连接设备</a>配置 TCP ADB、无线配对或局域网直连。</li>
+<li>日常功能参见<a href="guide/remote/">遥控与文字</a>、<a href="guide/screenshots/">设备预览</a>、<a href="guide/apps/">应用管理</a>和<a href="guide/files/">文件管理</a>。</li>
+<li>AI 任务需配置兼容工具调用的<a href="guide/models/">模型服务</a>。</li>
+<li>参与开发或集成请查阅<a href="development/architecture/">架构</a>、<a href="development/build/">构建</a>和<a href="protocol/">协议</a>。</li>
+</ul>
 
 
 

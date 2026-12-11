@@ -6,7 +6,7 @@
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       
-        <meta name="description" content="Android AI 遥控器、目标设备 runtime 与开发文档">
+        <meta name="description" content="Android 与鸿蒙控制端、Android 被控端 runtime 与开发文档">
       
       
       
@@ -398,34 +398,6 @@
   
   
     <li class="md-nav__item">
-      <a href="../desktop/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    桌面测试工具
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
       <a href="../remote/" class="md-nav__link">
         
   
@@ -622,6 +594,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../app-library-server/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    自建应用库
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../cache/" class="md-nav__link">
         
   
@@ -794,6 +794,34 @@
     
   
     系统管理
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../desktop/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    桌面测试工具
   
 
     
@@ -1134,7 +1162,7 @@
   <span class="md-ellipsis">
     
   
-    构建
+    构建与安装（APK、HAP、runtime）
   
 
     
@@ -1434,17 +1462,21 @@
 
 
 <h1 id="_1">设备端服务与更新<a class="headerlink" href="#_1" title="Permanent link">&para;</a></h1>
-<p>功能网格的“服务管理”以“管理服务”卡片展示服务端版本、GitHub 在线版本入口、检查/安装、状态查询、重启和停止；完整输出按需展开。管理操作需要目标 ADB 可访问；应用会根据设备记录建立管理连接。</p>
+<p>从「运行权限」打开设备页再返回时，Android 和鸿蒙会恢复滚动位置及操作详情展开状态。</p>
+<p>功能网格的「服务管理」显示服务端版本，并提供安装、状态查询、重启和停止。Android 和鸿蒙会显示目标名称。移除保存记录后，只要遥控会话仍在线，页面仍可显示当前设备名称和服务版本。点「打开设备页配置 ADB」可进入设备页，返回后继续管理服务。Android 和鸿蒙会恢复服务页的滚动位置和操作详情展开状态。服务管理使用已授权的 ADB 连接，应用会根据设备记录建立管理连接。无线调试端口变动时，可按已配对的设备标识重新发现端口。Android 和鸿蒙在操作前核对 ADB 目标的设备标识。地址指向另一台设备时，请从设备页重新选择目标。Android 和鸿蒙可点击「检查在线版本」，通过签名与兼容性校验后，可选择「安装在线版本」或通过「安装 / 更新服务」部署内置版本。</p>
 <h2 id="_2">内置版本<a class="headerlink" href="#_2" title="Permanent link">&para;</a></h2>
 <p>首次通过 ADB 连接部署时使用 APK 内三 ABI 的设备端资产。安装器按目标 ABI 选择程序，校验大小与 SHA-256、执行 <code>--version</code>。目标摘要和运行权限均相同时不重复推送或重启。</p>
 <p>部署和重启先传输并校验临时脚本，再通过短命令执行，兼容 ADB 单包上限为 4096 字节的旧设备。脚本无输出时提示连接可能中断；重新连接后先查询服务状态，再决定是否重试。</p>
 <p>停止旧服务和替换程序前会检查目标端口。属于当前状态记录且进程身份有效的服务允许正常更新；其他占用会中止部署并显示端口检查错误，保留原服务与程序。若程序或状态目录曾被删除，旧进程仍可能运行并占用端口；切换 root 开关不能解除占用。通过 ADB 核实监听进程后，以该进程所需的权限停止它（root 进程需要 root），再重新部署。不要通过删除状态目录处理此问题，以免丢失设备身份和模型配置。</p>
 <h2 id="_3">在线版本<a class="headerlink" href="#_3" title="Permanent link">&para;</a></h2>
-<p>在线源固定为项目 <a href="https://github.com/Ernest-su/ai-remote-controller">GitHub 仓库</a>，界面不再要求填写清单地址或保存更新源。点击“检查 / 安装在线版本”获取仓库最新 Release 的 <code>manifest.json</code> 和 <code>manifest.json.sig</code>，验签后下载清单中对应 ABI 的程序。GitHub 最新资产下载入口采用官方的 <a href="https://docs.github.com/en/repositories/releasing-projects-on-github/linking-to-releases"><code>releases/latest/download/文件名</code></a> 约定。</p>
-<p>Release 必须提供完整的签名资产；缺少 Release、清单或有效签名时明确报错，不回退到未签名文件。应用保留固定公钥、协议、应用版本范围和大小/摘要核对。发布准备见<a href="../../development/releasing/">准备发布</a>。发布 workflow 生成草稿 Release；维护者公开后才进入在线更新入口，草稿不能用于在线更新。</p>
+<p>在服务管理点击「GitHub 在线版本」可在应用内打开项目仓库，关闭后返回服务管理。在线源固定为项目 <a href="https://github.com/Ernest-su/ai-remote-controller">GitHub 仓库</a>，界面不再要求填写清单地址或保存更新源。点击「检查在线版本」获取仓库最新 Release 的 <code>manifest.json</code> 和 <code>manifest.json.sig</code>，验签通过后可点击「安装在线版本」，再下载清单中对应 ABI 的程序。从设备页返回服务管理时，仍可查看本次已验签的版本。GitHub 最新资产下载入口采用官方的 <a href="https://docs.github.com/en/repositories/releasing-projects-on-github/linking-to-releases"><code>releases/latest/download/文件名</code></a> 约定。</p>
+<p>Android 的配套程序下载最多可持续 10 分钟。服务管理会显示下载进度，也可以在此取消操作。</p>
+<p>Release 必须提供完整的签名资产；缺少 Release、清单或有效签名时明确报错，不回退到未签名文件。应用保留固定公钥、协议、应用版本范围和大小/摘要核对。Android 和鸿蒙按设备保存在线发布选择。重新打开 App 时会重新验证保存的清单签名、兼容性和运行中的程序摘要。移除设备记录时清除该选择。两端都可在服务管理中切回内置版本。发布准备见<a href="../../development/releasing/">准备发布</a>。发布 workflow 生成草稿 Release；维护者公开后才进入在线更新入口，草稿不能用于在线更新。</p>
 <h2 id="_4">取消与恢复<a class="headerlink" href="#_4" title="Permanent link">&para;</a></h2>
 <p>下载可以取消，未完成文件会清理。开始替换目标程序后，安装器先完成候选就绪检查或旧版本恢复，再结束取消操作。候选启动失败时恢复旧文件及原服务端口。</p>
 <p>ADB 提交中断、SIGKILL 或断电后应重新核对目标服务与文件状态，不能仅凭断线判断更新或回滚已完成。详情见<a href="../../protocol/">协议与后台管理</a>。</p>
+<p>设备离线时，修改「优先使用 root 权限」只保存设置，下一次通过 ADB 部署时应用。如果设备正在自动重连，保存设置期间仍会继续重连。设备在线且可通过 ADB 管理时，修改后会重启服务以应用设置。</p>
+<p>Android 和鸿蒙的「运行权限」页显示当前连接的服务权限。离线时显示「未知 / 未连接」。修改 root 偏好后会显示保存和重启结果。 服务管理中的版本查询和其他操作结果在「服务管理」查看。若重启失败，已保存的偏好可在下次部署时应用；已有执行结果时，可展开「查看操作详情」。</p>
 <p>服务权限检测同时支持 <code>su -c</code> 与目标常见的 <code>su 0 sh -c</code>；只有实际 UID=0 的探测结果才选择 root 管理。关闭优先 root 时，已有 root 服务仍由已验证管理权限处理，然后明确以 UID2000 启动；没有可靠降权路径时在停止原服务之前拒绝。切换 root 时只调整私有 framework 适配目录所有者，切回 shell 沿用状态权限归一化，保留设备身份和配置。</p>
 <p>停止目标服务前会提示遥控连接将断开；确认「停止服务」才执行，取消不改变服务。查询、安装和重启的完整输出可在「查看操作详情」中展开。</p>
 <p>服务管理使用目标记录中的调试地址，ADB 会话按需自动建立或重建，无须先点击恢复；没有保存调试地址与授权信息的设备，需先在设备页完成首次连接。</p>

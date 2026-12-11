@@ -6,7 +6,7 @@
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       
-        <meta name="description" content="Android AI 遥控器、目标设备 runtime 与开发文档">
+        <meta name="description" content="Android 与鸿蒙控制端、Android 被控端 runtime 与开发文档">
       
       
       
@@ -396,34 +396,6 @@
   
   
     <li class="md-nav__item">
-      <a href="../guide/desktop/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    桌面测试工具
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
       <a href="../guide/remote/" class="md-nav__link">
         
   
@@ -620,6 +592,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../guide/app-library-server/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    自建应用库
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../guide/cache/" class="md-nav__link">
         
   
@@ -712,6 +712,34 @@
     
   
     系统管理
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guide/desktop/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    桌面测试工具
   
 
     
@@ -1465,7 +1493,7 @@
   <span class="md-ellipsis">
     
   
-    构建
+    构建与安装（APK、HAP、runtime）
   
 
     
@@ -2351,7 +2379,7 @@ lockNow/reboot/shutdown框架接口是否存在与permissionProbeAvailable。
 <p><code>files.rename</code> / <code>files_rename</code> 接收 <code>root</code>、相对 <code>path</code> 和同目录单个新名称 <code>name</code>，返回 <code>{root,path,destination,renamed:true}</code>。支持普通文件、文件夹和链接本身，不跟随父目录链接，不跨目录移动，不覆盖已有目标；优先原子不覆盖重命名；Android共享存储不支持时，使用独占创建的副本，完整复制并复查源身份后移除原项。兼容复制最多128 MiB、2000项、64层，不跨挂载点；复制未完成时原项保留，新名称下可能保留部分副本，删除原项期间出现变动时新名称下保留完整副本并明确报错。</p>
 <p><code>files.prepare_overwrite</code> 可附带 <code>expectedSha256</code>（64位小写十六进制），用于不超过2 MiB的文本编辑保存。文件必须仍存在、内容摘要一致且读取期间身份未变化；不一致时不创建覆盖提案。后续仍需用户确认，并在上传提交时复查文件身份。</p>
 <h2 id="voice">实时虚拟麦克风 <code>/voice</code><a class="headerlink" href="#voice" title="Permanent link">&para;</a></h2>
-<p>独立WebSocket，与 <code>/ws</code> 使用同一端口，单路互斥，不接受模型工具调用或持久化任务。控制端固定当前连接代际，按下立即连续采音，按20ms帧缓存最多400帧（约8秒），不丢弃/覆盖开头。换设备、后台、滑出或模式切换取消，正常松手停止采音后仍排空缓存。</p>
+<p>Android 和鸿蒙控制端使用独立 WebSocket，与 <code>/ws</code> 使用同一端口，单路互斥。此链路不接受模型工具调用或持久化任务，也不返回语音转写结果。控制端固定当前连接代际，按下立即连续采音，按20ms帧缓存最多400帧（约8秒），不丢弃/覆盖开头。换设备、后台、滑出或模式切换取消，正常松手停止采音后仍排空缓存。</p>
 <p>首帧JSON <code>{"packageName":"com.konka.bestlauncher","keyCode":1017}</code> 仅允许这两个字段，包名点分标识符最多255字符，keyCode为0..65535（0不发送按键）。建立UID/MIC RECORDERS/LOOP_BACK策略与AudioTrack后返回 <code>{"prepared":true,"windowBytes":128000}</code>；此时尚未按录音键。客户端明确发送文本 <code>start</code>，桥接发送可选DOWN，并查询活动录音配置；仅当接收UID的MIC录音未被静音且设备地址等于本次remote submix时，返回 <code>{"ready":true,"sampleRate":16000,"channels":1,"receiverSession":123}</code>。准备中只注入静音，不消耗用户录音；无接收端时5秒失败，不用固定等待伪造就绪。客户端首次完整采音帧产生后才连接，空的快速点按不启动目标录音。</p>
 <p>ready后二进制为16kHz、单声道、有符号16位小端PCM，每帧2..3200字节且为偶数，建议640字节/20ms。网络可突发传输已缓存音频，受累计消费信用控制：<code>sentBytes-consumedBytes &lt;= windowBytes</code>。桥接维护最多128000字节接收队列（4秒），按正常32000字节/秒速率注入，返回累计 <code>{"consumedBytes":640}</code> 释放信用；没有信用时客户端等待而不丢弃音频。每次累计用户PCM最多1920000字节（60秒），越界/坏帧立即失败清理。网络队列和手机缓存均有硬上限，缓存满明确失败。</p>
 <p>正常松手停止采音、保留最后不足20ms的帧，按顺序发完缓存后发送文本 <code>end</code>。桥接排空队列、注入200ms尾部静音并等待播放头追上已写帧，随后释放UP、音轨和策略，返回 <code>{"stopped":true,"cancelled":false,"receivedBytes":32000,"injectedBytes":32000}</code>；计数只包括用户PCM，客户端要求两者等于实际发送字节，防止尾部静默截断。正常结束使用WebSocket关闭码1000。文本 <code>cancel</code>、断连或父进程EOF丢弃待注入帧并释放UP，返回取消回执；取消不等待排空，也不重放DOWN。未就绪阶段同样可cancel。</p>

@@ -6,7 +6,7 @@
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       
-        <meta name="description" content="Android AI 遥控器、目标设备 runtime 与开发文档">
+        <meta name="description" content="Android 与鸿蒙控制端、Android 被控端 runtime 与开发文档">
       
       
       
@@ -27,7 +27,7 @@
     
     
       
-        <title>构建 - AI 遥控 · AIRC</title>
+        <title>构建与安装（APK、HAP、runtime） - AI 遥控 · AIRC</title>
       
     
     
@@ -114,7 +114,7 @@
         <div class="md-header__topic" data-md-component="header-topic">
           <span class="md-ellipsis">
             
-              构建
+              构建与安装（APK、HAP、runtime）
             
           </span>
         </div>
@@ -396,34 +396,6 @@
   
   
     <li class="md-nav__item">
-      <a href="../../guide/desktop/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    桌面测试工具
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
       <a href="../../guide/remote/" class="md-nav__link">
         
   
@@ -620,6 +592,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../../guide/app-library-server/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    自建应用库
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../guide/cache/" class="md-nav__link">
         
   
@@ -712,6 +712,34 @@
     
   
     系统管理
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/desktop/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    桌面测试工具
   
 
     
@@ -1063,7 +1091,7 @@
   <span class="md-ellipsis">
     
   
-    构建
+    构建与安装（APK、HAP、runtime）
   
 
     
@@ -1081,7 +1109,7 @@
   <span class="md-ellipsis">
     
   
-    构建
+    构建与安装（APK、HAP、runtime）
   
 
     
@@ -1144,6 +1172,17 @@
     <span class="md-ellipsis">
       
         构建并安装 APK
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#build-install-hap" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        构建并安装鸿蒙 HAP
       
     </span>
   </a>
@@ -1469,6 +1508,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#build-install-hap" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        构建并安装鸿蒙 HAP
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#runtime" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1581,6 +1631,30 @@
 ./android-install-apk.sh<span class="w"> </span>--apk<span class="w"> </span>/path/to/app.apk<span class="w"> </span>--serial<span class="w"> </span>DEVICE_SERIAL
 </code></pre></div>
 <p>默认 APK 为脚本所在仓库的 <code>androidApp/build/outputs/apk/debug/androidApp-debug.apk</code>，<code>--apk</code> 的相对路径按当前工作目录解析。设备选择与 <code>android-build-run.sh</code> 一致：单个在线设备自动选择，多个在线设备提示编号，没有在线设备时提示输入 ADB 连接地址（不是配对端口）。非交互环境在零个或多个在线设备时必须指定目标。支持 <code>ADB_SERIAL</code> / <code>ANDROID_SERIAL</code> 环境变量；<code>--serial</code> 覆盖环境变量，<code>--connect</code> 与已选序列号不一致时拒绝执行。</p>
+<h2 id="build-install-hap">构建并安装鸿蒙 HAP<a class="headerlink" href="#build-install-hap" title="Permanent link">&para;</a></h2>
+<p>鸿蒙控制端包名为 <code>ernest.airc.hos</code>。工程位于 <code>harmonyApp/</code>，使用 CPF Kotlin/Native 与 Compose Multiplatform，并由 ArkTS 宿主打包。工程的兼容和目标 SDK 均为 HarmonyOS 5.0.5（API 17）。开发机需要 DevEco Studio 或相应的 SDK 和命令行工具（OHPM、Hvigor、HDC），以及本页列出的 Android、Rust 和 Python 工具链，用于准备随 HAP 分发的 Android 被控端组件。</p>
+<p>先从仓库根目录执行下列 Gradle 与 Python 命令，准备原生库、无线配对的加密依赖和配套资产。随后可以用 DevEco Studio 打开 <code>harmonyApp/</code> 并选择模拟器运行，也可以继续用命令行打包、安装和启动。</p>
+<div class="highlight"><pre><span></span><code>./gradlew<span class="w"> </span>:androidApp:bundleRuntime<span class="w"> </span>:androidApp:prepareScrcpyServer<span class="w"> </span>:tvInputMethod:assembleDebug<span class="w"> </span>--no-daemon
+./gradlew<span class="w"> </span>-p<span class="w"> </span>harmonyApp<span class="w"> </span>publishHarmonyLibraries<span class="w"> </span>prepareHarmonyRuntime<span class="w"> </span>--no-daemon
+python3<span class="w"> </span>scripts/prepare-harmony-crypto.py
+<span class="nb">cd</span><span class="w"> </span>harmonyApp
+ohpm<span class="w"> </span>install<span class="w"> </span>--all
+hvigorw<span class="w"> </span>assembleHap<span class="w"> </span>--mode<span class="w"> </span>module<span class="w"> </span>-p<span class="w"> </span><span class="nv">product</span><span class="o">=</span>default<span class="w"> </span>-p<span class="w"> </span><span class="nv">buildMode</span><span class="o">=</span>debug<span class="w"> </span>--no-daemon
+hdc<span class="w"> </span>list<span class="w"> </span>targets
+<span class="nv">HARMONY_TARGET</span><span class="o">=</span><span class="s1">'127.0.0.1:15556'</span><span class="w"> </span><span class="c1"># 替换为 list targets 输出中的模拟器标识</span>
+hdc<span class="w"> </span>-t<span class="w"> </span><span class="s2">"</span><span class="nv">$HARMONY_TARGET</span><span class="s2">"</span><span class="w"> </span>install<span class="w"> </span>entry/build/default/outputs/default/entry-default-unsigned.hap
+hdc<span class="w"> </span>-t<span class="w"> </span><span class="s2">"</span><span class="nv">$HARMONY_TARGET</span><span class="s2">"</span><span class="w"> </span>shell<span class="w"> </span>aa<span class="w"> </span>start<span class="w"> </span>-a<span class="w"> </span>EntryAbility<span class="w"> </span>-b<span class="w"> </span>ernest.airc.hos
+</code></pre></div>
+<p>上述命令将 ARM64 和 x86_64 两套 Kotlin/Native 库一起打包，并复用 Android 构建准备的 scrcpy 服务端。模拟器可安装未签名调试包。使用真机时需要配置调试签名，申请调试 Profile 时选择包名为 <code>ernest.airc.hos</code> 的应用。</p>
+<p>真机开发可在仓库根目录运行 <code>./harmony-install-hap.sh</code>，一次完成构建、调试签名和覆盖安装。把签名文件放在仓库外，先在当前 shell 设置以下环境变量：</p>
+<div class="highlight"><pre><span></span><code><span class="nb">export</span><span class="w"> </span><span class="nv">HARMONY_KEYSTORE</span><span class="o">=</span>/path/to/debug.p12
+<span class="nb">export</span><span class="w"> </span><span class="nv">HARMONY_CERT</span><span class="o">=</span>/path/to/debug.cer
+<span class="nb">export</span><span class="w"> </span><span class="nv">HARMONY_PROFILE</span><span class="o">=</span>/path/to/debug.p7b
+./harmony-install-hap.sh
+</code></pre></div>
+<p>在 zsh 或 fish 等终端中也可直接执行脚本，或用 <code>bash harmony-install-hap.sh</code> 启动。脚本会在交互终端提示输入密码，输入时不回显。自动化运行需预先设置 <code>HARMONY_STORE_PASSWORD</code>。脚本通过 <code>DEVECO_SDK_HOME</code> 查找签名工具，也可用 <code>HAP_SIGN_TOOL</code> 指定 JAR 路径。密钥密码与密钥库密码不同时，另设 <code>HARMONY_KEY_PASSWORD</code>。密钥库含多个私钥时，设 <code>HARMONY_KEY_ALIAS</code> 选择别名。已有未签名包时，用 <code>--hap PATH</code> 跳过构建。从开发容器连接宿主机上已运行的 HDC 服务时，可用 <code>HDC_SERVER</code> 指定地址，例如使用宿主机网络时设为 <code>127.0.0.1:8710</code>。列举设备和安装都会使用该服务。连接多台设备时，可用 <code>--serial TARGET</code> 或 <code>HDC_TARGET</code> 指定目标。已签名包保存到 <code>harmonyApp/entry/build/default/outputs/default/entry-default-debug-signed.hap</code>。
+开发调试时可给安装命令加 <code>--keep-awake 60</code>，安装成功后唤醒所选设备，并把空闲灭屏时间设为 60 分钟。调试结束后运行 <code>./harmony-install-hap.sh --restore-screen-timeout</code> 恢复系统灭屏时间。两条命令都可用 <code>--serial TARGET</code> 指定设备，恢复命令只需要 HDC。应用内的「遥控时保持亮屏」可用于日常遥控和预览。</p>
+<p>在 Arch Linux 上，如果 Kotlin/Native 的 <code>ld.lld</code> 报缺少 <code>libxml2.so.2</code>，在宿主机安装 <a href="https://archlinux.org/packages/extra/x86_64/libxml2-legacy/"><code>libxml2-legacy</code></a> 后重试。签名已有 HAP 时无需运行 Kotlin/Native 链接器。</p>
 <h2 id="runtime">单独构建 runtime<a class="headerlink" href="#runtime" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code>cargo<span class="w"> </span>build<span class="w"> </span>--locked<span class="w"> </span>--manifest-path<span class="w"> </span>runtime/Cargo.toml
 python3<span class="w"> </span>scripts/build-runtime.py

@@ -6,7 +6,7 @@
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       
-        <meta name="description" content="Android AI 遥控器、目标设备 runtime 与开发文档">
+        <meta name="description" content="Android 与鸿蒙控制端、Android 被控端 runtime 与开发文档">
       
       
       
@@ -396,34 +396,6 @@
   
   
     <li class="md-nav__item">
-      <a href="../../guide/desktop/" class="md-nav__link">
-        
-  
-  
-  <span class="md-ellipsis">
-    
-  
-    桌面测试工具
-  
-
-    
-  </span>
-  
-  
-
-      </a>
-    </li>
-  
-
-              
-            
-              
-                
-  
-  
-  
-  
-    <li class="md-nav__item">
       <a href="../../guide/remote/" class="md-nav__link">
         
   
@@ -620,6 +592,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../../guide/app-library-server/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    自建应用库
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../guide/cache/" class="md-nav__link">
         
   
@@ -712,6 +712,34 @@
     
   
     系统管理
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/desktop/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    桌面测试工具
   
 
     
@@ -1054,7 +1082,7 @@
   <span class="md-ellipsis">
     
   
-    构建
+    构建与安装（APK、HAP、runtime）
   
 
     
@@ -1478,6 +1506,7 @@
 
 
 <h1 id="_1">签名与发布<a class="headerlink" href="#_1" title="Permanent link">&para;</a></h1>
+<p>仓库的版本标签工作流发布 Android 控制端 APK 与被控端 runtime。鸿蒙控制端使用 HAP 调试构建，模拟器安装、真机调试签名和 HDC 安装见<a href="../build/#build-install-hap">构建并安装鸿蒙 HAP</a>。</p>
 <p>项目原创代码使用 MIT License。<code>ascrcpy</code> 及匹配的 scrcpy server 保留 Apache-2.0；APK 的 <code>assets/licenses/</code> 与 Release 附件包含相应授权文本和第三方声明。</p>
 <h2 id="_2">两套独立签名<a class="headerlink" href="#_2" title="Permanent link">&para;</a></h2>
 <table>
@@ -1501,7 +1530,7 @@
 </tr>
 </tbody>
 </table>
-<p>公钥见 <a href="../../release-public-key.pem">release-public-key.pem</a>，APK 固定信任根在 <code>ReleaseTrust.kt</code>。APK 公开证书见 <a href="../../android-release-certificate.pem">android-release-certificate.pem</a>，两套 SHA-256 指纹与 Secrets 文件名见 <a href="../../release-signing.json">release-signing.json</a>。这些公开文件不包含私钥或密码。</p>
+<p>公钥见 <a href="../../release-public-key.pem">release-public-key.pem</a>，控制端共用的发布签名信任根在 <code>shared/src/commonMain/kotlin/ernest/airc/Release.kt</code>。APK 公开证书见 <a href="../../android-release-certificate.pem">android-release-certificate.pem</a>，两套 SHA-256 指纹与 Secrets 文件名见 <a href="../../release-signing.json">release-signing.json</a>。这些公开文件不包含私钥或密码。</p>
 <p>APK 签名与 runtime 清单签名不能互换。后续版本继续使用同一套生产密钥；不要在每次发布时重新生成。公开发布后更换 APK 证书会影响覆盖安装；runtime 公钥更换需要同步固定信任根并重新分发 App。debug APK 与生产 APK 使用不同证书，不能直接覆盖安装。</p>
 <h2 id="fork">首次生成或 fork 初始化<a class="headerlink" href="#fork" title="Permanent link">&para;</a></h2>
 <p>需要 JDK 的 <code>keytool</code>、OpenSSL 和 Python 3.11+。构建时的 Gradle daemon 与模块 JDK 版本见<a href="../build/">构建环境</a>。输出目录必须位于仓库外且尚不存在；生成器拒绝覆盖已有密钥。</p>
