@@ -59,6 +59,42 @@ Android APK 的原生库须同时满足 ELF 段对齐与 APK 内未压缩库的 
 
 默认 APK 为脚本所在仓库的 `androidApp/build/outputs/apk/debug/androidApp-debug.apk`，`--apk` 的相对路径按当前工作目录解析。设备选择与 `android-build-run.sh` 一致：单个在线设备自动选择，多个在线设备提示编号，没有在线设备时提示输入 ADB 连接地址（不是配对端口）。非交互环境在零个或多个在线设备时必须指定目标。支持 `ADB_SERIAL` / `ANDROID_SERIAL` 环境变量；`--serial` 覆盖环境变量，`--connect` 与已选序列号不一致时拒绝执行。
 
+## 构建并安装鸿蒙 HAP {#build-install-hap}
+
+鸿蒙控制端包名为 `ernest.airc.hos`。工程位于 `harmonyApp/`，使用 CPF Kotlin/Native 与 Compose Multiplatform，并由 ArkTS 宿主打包。工程的兼容和目标 SDK 均为 HarmonyOS 5.0.5（API 17）。开发机需要 DevEco Studio 或相应的 SDK 和命令行工具（OHPM、Hvigor、HDC），以及本页列出的 Android、Rust 和 Python 工具链，用于准备随 HAP 分发的 Android 被控端组件。
+
+先从仓库根目录执行下列 Gradle 与 Python 命令，准备原生库、无线配对的加密依赖和配套资产。随后可以用 DevEco Studio 打开 `harmonyApp/` 并选择模拟器运行，也可以继续用命令行打包、安装和启动。
+
+```sh
+./gradlew :androidApp:bundleRuntime :androidApp:prepareScrcpyServer :tvInputMethod:assembleDebug --no-daemon
+./gradlew -p harmonyApp publishHarmonyLibraries prepareHarmonyRuntime --no-daemon
+python3 scripts/prepare-harmony-crypto.py
+cd harmonyApp
+ohpm install --all
+hvigorw assembleHap --mode module -p product=default -p buildMode=debug --no-daemon
+hdc list targets
+HARMONY_TARGET='127.0.0.1:15556' # 替换为 list targets 输出中的模拟器标识
+hdc -t "$HARMONY_TARGET" install entry/build/default/outputs/default/entry-default-unsigned.hap
+hdc -t "$HARMONY_TARGET" shell aa start -a EntryAbility -b ernest.airc.hos
+```
+
+上述命令将 ARM64 和 x86_64 两套 Kotlin/Native 库一起打包，并复用 Android 构建准备的 scrcpy 服务端。模拟器可安装未签名调试包。使用真机时需要配置调试签名，申请调试 Profile 时选择包名为 `ernest.airc.hos` 的应用。
+
+真机开发可在仓库根目录运行 `./harmony-install-hap.sh`，一次完成构建、调试签名和覆盖安装。把签名文件放在仓库外，先在当前 shell 设置以下环境变量：
+
+```bash
+export HARMONY_KEYSTORE=/path/to/debug.p12
+export HARMONY_CERT=/path/to/debug.cer
+export HARMONY_PROFILE=/path/to/debug.p7b
+./harmony-install-hap.sh
+```
+
+在 zsh 或 fish 等终端中也可直接执行脚本，或用 `bash harmony-install-hap.sh` 启动。脚本会在交互终端提示输入密码，输入时不回显。自动化运行需预先设置 `HARMONY_STORE_PASSWORD`。脚本通过 `DEVECO_SDK_HOME` 查找签名工具，也可用 `HAP_SIGN_TOOL` 指定 JAR 路径。密钥密码与密钥库密码不同时，另设 `HARMONY_KEY_PASSWORD`。密钥库含多个私钥时，设 `HARMONY_KEY_ALIAS` 选择别名。已有未签名包时，用 `--hap PATH` 跳过构建。从开发容器连接宿主机上已运行的 HDC 服务时，可用 `HDC_SERVER` 指定地址，例如使用宿主机网络时设为 `127.0.0.1:8710`。列举设备和安装都会使用该服务。连接多台设备时，可用 `--serial TARGET` 或 `HDC_TARGET` 指定目标。已签名包保存到 `harmonyApp/entry/build/default/outputs/default/entry-default-debug-signed.hap`。
+开发调试时可给安装命令加 `--keep-awake 60`，安装成功后唤醒所选设备，并把空闲灭屏时间设为 60 分钟。调试结束后运行 `./harmony-install-hap.sh --restore-screen-timeout` 恢复系统灭屏时间。两条命令都可用 `--serial TARGET` 指定设备，恢复命令只需要 HDC。应用内的「遥控时保持亮屏」可用于日常遥控和预览。
+
+
+在 Arch Linux 上，如果 Kotlin/Native 的 `ld.lld` 报缺少 `libxml2.so.2`，在宿主机安装 [`libxml2-legacy`](https://archlinux.org/packages/extra/x86_64/libxml2-legacy/) 后重试。签名已有 HAP 时无需运行 Kotlin/Native 链接器。
+
 ## 单独构建 runtime
 
 ```sh

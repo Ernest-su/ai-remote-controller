@@ -7,8 +7,9 @@ flowchart LR
   Desktop[Compose JVM 桌面] -->|宿主机 adb| Target
   Desktop -->|共享 WebSocket 客户端| Runtime
   Harmony[HarmonyOS 控制端] -->|遥控：HTTP / WebSocket| Runtime
-  Harmony -->|安装和更新：TCP ADB| Target
+  Harmony -->|安装和更新：ADB| Target
   Runtime -->|独立 mDNS 广播| Phone
+  Runtime -->|独立 mDNS 广播| Harmony
   Runtime --> Tools[Android 工具]
   Runtime -->|文本| Provider[模型]
   Provider -->|工具决策| Runtime
@@ -16,8 +17,8 @@ flowchart LR
 
 | 目录 | 职责 |
 | --- | --- |
-| `shared/` | KMP commonMain 的协议、设备历史、发布清单与验证；Android/JVM 目标 |
-| `sharedUi/` | Android/JVM 共用主题、模型编辑、应用列表、触控板、数字键盘与导航枚举 |
+| `shared/` | Android、鸿蒙和 JVM 复用的 KMP 协议、设备历史、发布清单与验证 |
+| `sharedUi/` | Android、鸿蒙和 JVM 共用主题、导航状态与 Compose 页面组件 |
 | `client/` | Android/JVM 共用的连接、模型服务 HTTP 客户端与业务适配 |
 | `androidApp/` | Android Activity、ADB 库、NSD、Keystore、设备页与安装器 |
 | `desktopApp/` | KMP JVM Compose 窗口、宿主机 adb、桌面私有存储与 JVM UI/真实目标联调 |
@@ -26,17 +27,17 @@ flowchart LR
 | `scripts/` | ABI 构建、签名发布准备、本地验收 |
 | `docs/` | 面向使用者、集成者与贡献者的文档源码 |
 
-手机首先以 `ernest-su/adb` 推送与管理二进制，日常操作通过 runtime WebSocket。ADB mDNS 与 `_airc._tcp.` 独立；服务 UUID 在更新/重启后保持稳定。
+控制端通过各平台的 ADB 实现推送与管理二进制，日常操作通过 runtime WebSocket。ADB mDNS 与 `_airc._tcp.` 独立；服务 UUID 在更新/重启后保持稳定。
 
 普通遥控按键、其他直接工具与文字/配置使用独立队列；每条队列保持内部 FIFO，会话内的模型对话历史受互斥保护。模型与手动普通按键共用有界的输入执行器，模型无需额外的命令执行通道。
 
 设备端进程脱离 ADB 标准输入/输出，通过文件锁、PID、启动时间和可执行路径管理生命周期。当前不含 TUI、Web UI、登录或安全确认。
 
-## 后续平台
+## 共享逻辑与鸿蒙平台适配
 
 多配置编辑控制器位于 `shared/commonMain`，负责草稿、按地址切换、保存顺序、模型列表缓存和同步反馈。URL 规范化、模型服务请求和安全存储由平台适配器提供。
 
-鸿蒙控制端可通过 mDNS、IPv4 网段扫描、已保存设备或手动地址连接 runtime，支持遥控按键、应用列表与启动、文字任务。Kotlin 使用 `shared/commonMain` 的协议模型和 `sharedUi/commonMain` 的主题、遥控器首页布局、状态区、连接徽标、导航状态、媒体与导航按键组、文字输入、功能网格、设备列表与连接表单、文件浏览、应用管理与详情、文字指令、模型配置、服务管理、运行权限、设备信息、执行结果、使用帮助、播放控制、定时操作、游戏手柄、触控板、外观设置和关于、方向盘及数字键盘。在线文档在 ArkWeb 内打开，返回时保留来源 Compose 页面。ArkTS 宿主管理 Network Kit 连接，原生桥传送文本帧，Kotlin 负责协议校验、请求回执和界面状态。传统 TCP ADB 由鸿蒙 Network Kit 与 Crypto Architecture Kit 提供套接字和 RSA。无线调试复用同一 RSA 身份，BoringSSL 提供 TLS 1.3、SPAKE2 和配对加密，Network Kit 负责 mDNS 服务发现。Kotlin 部署复用配套清单与事务脚本。USB 由现有平台提供。iOS 尚未实现。
+鸿蒙控制端可通过 mDNS、IPv4 网段扫描、已保存设备或手动地址连接 runtime，支持遥控按键、应用列表与启动、文字任务。Kotlin 使用 `shared/commonMain` 的协议模型和 `sharedUi/commonMain` 的主题、遥控器首页布局、状态区、连接徽标、导航状态、媒体与导航按键组、文字输入、功能网格、设备列表与连接表单、文件浏览、应用管理与详情、文字指令、模型配置、服务管理、运行权限、设备信息、执行结果、使用帮助、播放控制、定时操作、游戏手柄、触控板、外观设置和关于、方向盘及数字键盘。在线文档在 ArkWeb 内打开，返回时保留来源 Compose 页面。ArkTS 宿主管理 Network Kit 连接，原生桥传送文本帧，Kotlin 负责协议校验、请求回执和界面状态。传统 TCP ADB 由鸿蒙 Network Kit 与 Crypto Architecture Kit 提供套接字和 RSA。无线调试复用同一 RSA 身份，BoringSSL 提供 TLS 1.3、SPAKE2 和配对加密，Network Kit 负责 mDNS 服务发现。Kotlin 部署复用配套清单与事务脚本。鸿蒙构建与安装见[构建并安装鸿蒙 HAP](build.md#build-install-hap)。
 
 ## 设计参考
 

@@ -2,11 +2,15 @@
 
 ## 准备
 
-准备一台控制手机和一台可通过 ADB 访问的目标 Android 设备，两者连接可互通的局域网。控制手机无需开启本机无线调试；产品不使用 USB 连接。无线配对取决于目标系统支持，未提供该功能的目标可使用已经启用的 TCP ADB。
+准备一台 Android 或鸿蒙控制手机，以及一台可通过 ADB 访问的目标 Android 设备，两者连接可互通的局域网。控制手机无需开启本机无线调试；产品不使用 USB 连接。无线配对取决于目标系统支持，未提供该功能的目标可使用已经启用的 TCP ADB。
 
-控制端最低支持 Android 8.0 / API 26；目标 runtime 提供 ARM64、ARMv7、x86_64 三种 ABI，以 API 24 构建供 Android 7 被控端试用；具体功能受目标系统与权限限制。普通按键无需模型，AI 文字任务需要目标可访问的兼容模型接口。
+Android 控制端最低支持 Android 8.0 / API 26；目标 runtime 提供 ARM64、ARMv7、x86_64 三种 ABI，以 API 24 构建供 Android 7 被控端试用；具体功能受目标系统与权限限制。普通按键无需模型，AI 文字任务需要目标可访问的兼容模型接口。
 
 ## 获取与安装
+
+根据控制手机的系统选择安装包。两种控制端均可向目标 Android 设备部署随包提供的配套 runtime。
+
+### Android 控制端 {#android-install}
 
 维护者公开的生产签名 APK 位于 [GitHub Releases](https://github.com/Ernest-su/ai-remote-controller/releases)。若尚无公开版本，可从源码构建：
 
@@ -26,53 +30,9 @@ debug APK 输出为 `androidApp/build/outputs/apk/debug/androidApp-debug.apk`，
 
 生产签名、六项 GitHub Secrets 和草稿 Release 的使用方法见[签名与发布](development/releasing.md)。只有公开的 Release 才能进入 App 在线更新入口。
 
-Android 和鸿蒙的语音遥控与文字共用标准遥控器底部输入区，点击左侧麦克风图标后「按住说话」，点击键盘图标切回文字且保留草稿。先在设置中填写接收应用与附加键值；康佳默认 `com.konka.bestlauncher` / `1017`。首次授权麦克风后重新按住，按下即录音并缓存，等目标实际开始录音后顺序送出；松手停止采音，送完剩余音频后结束，无需模型。控制端在连接后读取被控设备 Android 版本，切换到语音输入时及按住说话前先检查；低于 Android 14 或版本无法确认时直接提示，不申请麦克风权限、不采音或发送语音。版本读取中请稍后重试，读取失败请重新连接。目标需 Android 14+ 及系统音频路由能力，详见[语音遥控](guide/remote.md#voice-input)。
+### 鸿蒙控制端 {#harmonyos-控制端}
 
-## HarmonyOS 控制端
-
-鸿蒙控制端位于 `harmonyApp/`。 鸿蒙端可在「功能 → 文字指令」选择「看图操作」，运行中可点击「停止任务」。它通过 CPF Kotlin/Native 与 Compose Multiplatform 复用 Android 和桌面端的协议模型、主题、遥控器首页布局、状态区、连接徽标、导航状态、媒体与导航按键组、文字输入、功能网格、设备列表与连接表单、应用管理与详情、文字指令、模型配置、服务管理、运行权限、设备信息、执行结果、使用帮助、播放控制、定时操作、游戏手柄、触控板、移动端遥控设置和关于、方向盘和数字键盘。进入游戏手柄后，点击顶部手柄图标切换布局，点击带状态点的设备图标进入设备页。鸿蒙端点击右上角连接状态，进入设备页或返回前台时会通过 mDNS 和网段扫描自动发现附近设备，并与已保存设备合并显示。选择列表中的设备即可连接，也可展开「连接目标设备」，填写电视的局域网 IP 和遥控服务端口（默认 `9876`）。通过 ADB 连接时，已有服务会沿用其实际端口。恢复已知设备时，两端依次尝试发现的 TCP ADB 端口、同一地址的已保存端口和默认端口 5555。 鸿蒙在前台自动重连时，也会通过 mDNS 查找同一设备的新地址或端口。连接后可使用遥控、应用列表与启动、设备预览、文件目录浏览和文字任务。模型未配置时，遥控器底部仍可编辑文字草稿，发送按钮禁用并显示配置提示。鸿蒙高帧率镜像支持点击和滑动视频画面，播放时可在页内或从全屏工具栏切换画质。全屏工具栏可打开「电视输入」、切换悬浮遥控或退出全屏。悬浮遥控左上角的四向图标可拖动，旁边可切换完整或紧凑布局。切换悬浮遥控布局或收起浮层时，会先释放长按中的按键。在同一预览页重新打开浮层时，会恢复上次的布局和位置。低帧率全屏预览也可打开「电视输入」。可在鸿蒙端的「模型配置」页输入 API 地址、API Key 和模型名称并同步到电视，草稿在同步后仍可编辑，只保留在当前进程的内存中。从设备页返回模型配置后，保留滚动位置，API Key 恢复遮挡。 点击首页顶部的遥控器类型按钮，可切换标准遥控器、触控板、鼠标遥控器、数字键盘、播放控制和游戏手柄。 在线项目文档可从「使用帮助」或「关于」在应用内打开。
-
-鸿蒙连接进行中，只要当前操作仍可取消，就可直接选择其他设备。设备页的「附近与已保存设备」会合并显示通过 mDNS 或 IPv4 网段扫描发现的 AIRC 服务、TCP ADB 设备和连接记录。同一设备在原地址公开多个服务端口时，优先使用仍能发现的已保存端口。同一地址同时发现 TCP ADB 和无线调试时，设备行会显示两个端口。尚未配对时，可从该行打开无线配对，设备页会填入连接端口并滚动到配对端口输入框。首次部署或更新 runtime 时，在同一设备页输入电视的 IPv4 地址或主机名以及 TCP ADB 端口（默认 `5555`），或在「连接目标设备」中选择「配对码」或「二维码」。首次展开表单时默认选择「TCP」。二维码由手机生成，供电视扫描。配对码方式需要目标地址和有效的配对端口。连接端口可留空自动发现，手动填写时必须与配对端口不同。TCP 的「检查 ADB」读取设备型号、API 和 ABI，「连接并部署」校验并部署安装包内的配套 runtime。无线配对也会部署配套 runtime 并连接服务。等待配对时可在「当前连接」取消，已有遥控连接可继续使用。连接进行中可以切换表单的连接方式，提交按钮会在本次操作结束后恢复。设备页会区分手动连接和自动重连。填写遥控服务端口后可用键盘的「完成」收起键盘。详情见[连接目标设备](guide/connections.md)。 Android 和鸿蒙从列表首次部署 TCP ADB 设备时，会沿用手动连接表单里的遥控服务端口。从只有无线调试记录的设备行打开配对时，也沿用表单里的有效遥控服务端口。 同一地址存在多个已保存服务时，扫描会保留响应的已保存 TCP ADB 端口，并把能唯一匹配的端口显示在对应行。 同一地址上的其他已发现 TCP ADB 端口也可以分别选择。 收起连接表单或切到二维码方式后，网络诊断改用当前连接或已保存的服务地址。Android 和鸿蒙的网络诊断会等待最多五秒观察目标的 mDNS 公告，主机名比较忽略大小写和结尾的点，也会匹配系统解析到的 IP。成功读取服务状态后，公告还须匹配设备标识。鸿蒙可在设备页单独检查 ADB。 扫描标题下方会显示扫描范围和本次配置的探测端口。 Android 和鸿蒙都支持在 Wi-Fi 或以太网的 IPv4 网段查找设备，设备页会随网络切换更新扫描。
-
-鸿蒙配对或通过 ADB 更新时自动识别目标的现有 AIRC 部署，并沿用原有 root 或 shell 身份。首次部署使用控制端的运行权限偏好。
-
-在仓库根目录构建 Kotlin/Native 库，然后用 DevEco Studio 打开 `harmonyApp/`，选择 HarmonyOS 模拟器并运行。也可以在配好 DevEco 命令行工具和 SDK 后执行：
-
-```sh
-./gradlew :androidApp:bundleRuntime :androidApp:prepareScrcpyServer :tvInputMethod:assembleDebug --no-daemon
-./gradlew -p harmonyApp publishHarmonyLibraries prepareHarmonyRuntime --no-daemon
-python3 scripts/prepare-harmony-crypto.py
-cd harmonyApp
-ohpm install --all
-hvigorw assembleHap --mode module -p product=default -p buildMode=debug --no-daemon
-hdc list targets
-HARMONY_TARGET='127.0.0.1:15556' # 替换为 list targets 输出中的模拟器标识
-hdc -t "$HARMONY_TARGET" install entry/build/default/outputs/default/entry-default-unsigned.hap
-hdc -t "$HARMONY_TARGET" shell aa start -a EntryAbility -b ernest.airc.hos
-```
-
-上述命令将 ARM64 和 x86_64 两套 Kotlin/Native 库一起打包，并复用 Android 构建准备的 scrcpy 服务端。模拟器可安装未签名调试包。使用真机时需要配置调试签名，申请调试 Profile 时选择包名为 `ernest.airc.hos` 的应用。
-
-真机开发可在仓库根目录运行 `./harmony-install-hap.sh`，一次完成构建、调试签名和覆盖安装。把签名文件放在仓库外，先在当前 shell 设置以下环境变量：
-
-```bash
-export HARMONY_KEYSTORE=/path/to/debug.p12
-export HARMONY_CERT=/path/to/debug.cer
-export HARMONY_PROFILE=/path/to/debug.p7b
-./harmony-install-hap.sh
-```
-
-在 zsh 或 fish 等终端中也可直接执行脚本，或用 `bash harmony-install-hap.sh` 启动。脚本会在交互终端提示输入密码，输入时不回显。自动化运行需预先设置 `HARMONY_STORE_PASSWORD`。脚本通过 `DEVECO_SDK_HOME` 查找签名工具，也可用 `HAP_SIGN_TOOL` 指定 JAR 路径。密钥密码与密钥库密码不同时，另设 `HARMONY_KEY_PASSWORD`。密钥库含多个私钥时，设 `HARMONY_KEY_ALIAS` 选择别名。已有未签名包时，用 `--hap PATH` 跳过构建。从开发容器连接宿主机上已运行的 HDC 服务时，可用 `HDC_SERVER` 指定地址，例如使用宿主机网络时设为 `127.0.0.1:8710`。列举设备和安装都会使用该服务。连接多台设备时，可用 `--serial TARGET` 或 `HDC_TARGET` 指定目标。已签名包保存到 `harmonyApp/entry/build/default/outputs/default/entry-default-debug-signed.hap`。
-开发调试时可给安装命令加 `--keep-awake 60`，安装成功后唤醒所选设备，并把空闲灭屏时间设为 60 分钟。调试结束后运行 `./harmony-install-hap.sh --restore-screen-timeout` 恢复系统灭屏时间。两条命令都可用 `--serial TARGET` 指定设备，恢复命令只需要 HDC。应用内的「遥控时保持亮屏」可用于日常遥控和预览。
-
-
-在 Arch Linux 上，如果 Kotlin/Native 的 `ld.lld` 报缺少 `libxml2.so.2`，在宿主机安装 [`libxml2-legacy`](https://archlinux.org/packages/extra/x86_64/libxml2-legacy/) 后重试。签名已有 HAP 时无需运行 Kotlin/Native 链接器。
-
-## 从应用库安装电视应用
-
-如需自己提供应用库，可运行[目录驱动的辅助后台](guide/app-library-server.md)，按文件夹放置 APK，自动生成列表与下载二维码。
-
-在功能菜单打开“应用库”，输入或扫码添加 APK／应用列表地址。读取地址时可点击「取消读取」。下载解析后先核对 APK 信息，再在 Android 或鸿蒙点击“准备安装并运行”，然后核对电视安装确认。切换设备或重连会清除覆盖安装选项。离开应用库会取消尚未完成的下载，未提交的安装需要重新确认。两端都会核对列表声明的 APK 大小、版本、最低 Android API 和适用架构。成功读取的列表地址可从最近列表切换。从设备页返回应用库时，会恢复搜索词、分类和滚动位置。格式与示例见[应用库](guide/apps.md#app-library)。
+鸿蒙使用 HAP，包名为 `ernest.airc.hos`，工程配置为 HarmonyOS 5.0.5（API 17）。从源码构建后，可在模拟器安装未签名调试包，或通过调试签名安装到真机。打包、签名及 HDC 安装步骤见[构建并安装鸿蒙 HAP](development/build.md#build-install-hap)。
 
 ## 首次连接
 
@@ -112,7 +72,15 @@ Android 和鸿蒙共用标准遥控器和精简浮动遥控器的按键图标。
 
 玩 NES 游戏时，从右上角遥控器类型进入「游戏手柄」，在标题旁选择「NES 经典手柄」，再点击播放图标开始；大十字键与圆形 A/B 支持同时按住，尺寸和排列随屏幕调整。需要模拟摇杆时选择「双摇杆手柄」，布局和映射自动切换。详见[游戏手柄](guide/gamepad.md)。
 
+## 从应用库安装电视应用
+
+如需自己提供应用库，可运行[目录驱动的辅助后台](guide/app-library-server.md)，按文件夹放置 APK，自动生成列表与下载二维码。
+
+在功能菜单打开“应用库”，输入或扫码添加 APK／应用列表地址。读取地址时可点击「取消读取」。下载解析后先核对 APK 信息，再在 Android 或鸿蒙点击“准备安装并运行”，然后核对电视安装确认。切换设备或重连会清除覆盖安装选项。离开应用库会取消尚未完成的下载，未提交的安装需要重新确认。两端都会核对列表声明的 APK 大小、版本、最低 Android API 和适用架构。成功读取的列表地址可从最近列表切换。从设备页返回应用库时，会恢复搜索词、分类和滚动位置。格式与示例见[应用库](guide/apps.md#app-library)。
+
 ## 手机日常操作
+
+Android 和鸿蒙的语音遥控与文字共用标准遥控器底部输入区，点击左侧麦克风图标后「按住说话」，点击键盘图标切回文字且保留草稿。先在设置中填写接收应用与附加键值；康佳默认 `com.konka.bestlauncher` / `1017`。首次授权麦克风后重新按住，按下即录音并缓存，等目标实际开始录音后顺序送出；松手停止采音，送完剩余音频后结束，无需模型。控制端在连接后读取被控设备 Android 版本，切换到语音输入时及按住说话前先检查；低于 Android 14 或版本无法确认时直接提示，不申请麦克风权限、不采音或发送语音。版本读取中请稍后重试，读取失败请重新连接。目标需 Android 14+ 及系统音频路由能力，详见[语音遥控](guide/remote.md#voice-input)。
 
 Android 和鸿蒙的「电视输入」共用草稿和编辑键界面。Android 可选「剪贴板粘贴」，鸿蒙可通过遥控服务发送 ASCII 文字。两端均可选择「输入法提交」发送中文，输入方式按电视保存。可从手机剪贴板粘贴到草稿，再确认发送。首次使用时，点击「安装并启用」通过 ADB 安装配套 AIRC 电视输入法，再在电视选中输入框发送。可在同一处检查状态或恢复电视原输入法。电视输入框已就绪时，遥控或预览页会显示「输入文字」，点击后打开草稿。详见[电视输入](guide/remote.md)。
 

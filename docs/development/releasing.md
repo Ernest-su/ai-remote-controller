@@ -1,5 +1,7 @@
 # 签名与发布
 
+仓库的版本标签工作流发布 Android 控制端 APK 与被控端 runtime。鸿蒙控制端使用 HAP 调试构建，模拟器安装、真机调试签名和 HDC 安装见[构建并安装鸿蒙 HAP](build.md#build-install-hap)。
+
 项目原创代码使用 MIT License。`ascrcpy` 及匹配的 scrcpy server 保留 Apache-2.0；APK 的 `assets/licenses/` 与 Release 附件包含相应授权文本和第三方声明。
 
 ## 两套独立签名

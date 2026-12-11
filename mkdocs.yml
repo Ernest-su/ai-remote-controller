@@ -1,5 +1,5 @@
 site_name: AI 遥控 · AIRC
-site_description: Android AI 遥控器、目标设备 runtime 与开发文档
+site_description: Android 与鸿蒙控制端、Android 被控端 runtime 与开发文档
 site_url: !ENV [AIRC_DOCS_SITE_URL, ""]
 repo_url: !ENV [AIRC_DOCS_REPO_URL, ""]
 repo_name: !ENV [AIRC_DOCS_REPO_NAME, ""]
@@ -48,7 +48,6 @@ nav:
   - 快速开始: getting-started.md
   - 使用指南:
       - 连接设备: guide/connections.md
-      - 桌面测试工具: guide/desktop.md
       - 遥控与文字: guide/remote.md
       - 定时操作: guide/schedules.md
       - 设备预览: guide/screenshots.md
@@ -61,6 +60,7 @@ nav:
       - 模型配置: guide/models.md
       - 服务与更新: guide/services.md
       - 系统管理: guide/system.md
+      - 桌面测试工具: guide/desktop.md
   - 故障排查: troubleshooting.md
   - 参考:
       - 设备端协议: protocol.md
@@ -70,7 +70,7 @@ nav:
       - 参与贡献: development/contributing.md
       - 架构: development/architecture.md
       - 视觉与交互约束: development/visual-guidelines.md
-      - 构建: development/build.md
+      - 构建与安装（APK、HAP、runtime）: development/build.md
       - 测试: development/testing.md
       - 设备验证方法: device-validation.md
       - 签名与发布: development/releasing.md
