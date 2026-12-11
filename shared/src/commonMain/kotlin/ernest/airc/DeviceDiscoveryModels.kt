@@ -150,10 +150,20 @@ fun mergeDeviceList(
         if (device.wireless) return@groupBy live.singleOrNull()?.key ?: address
         val matchingSavedKeys = savedByAddress[address].orEmpty()
             .filter { it.method == ConnectionMethod.TCP && it.adbPort == device.port }
+            .filterNot { remembered ->
+                val currentService = services[identityKey(remembered.id)]
+                val candidates = servicesByAddress[address].orEmpty()
+                val advertisedId = if (remembered.runtimePort == null) {
+                    candidates.singleOrNull()?.let(::serviceId)
+                } else {
+                    candidates.filter { it.port == remembered.runtimePort }
+                        .mapNotNull(::serviceId).distinct().singleOrNull()
+                }
+                (currentService != null && addressKey(currentService.host) != address) ||
+                    (advertisedId != null && advertisedId != remembered.id)
+            }
             .map(::savedKey).distinct()
-        val savedMatch = matchingSavedKeys.singleOrNull()?.takeUnless { key ->
-            services[key]?.let { addressKey(it.host) != address } == true
-        }
+        val savedMatch = matchingSavedKeys.singleOrNull()
         when {
             savedMatch != null -> savedMatch
             address in addressesWithMultipleTcpPorts -> tcpKey(address, device.port)

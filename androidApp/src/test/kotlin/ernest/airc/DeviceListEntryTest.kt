@@ -79,6 +79,8 @@ class DeviceListEntryTest {
         assertEquals(2, offline.size)
         assertNull(offline.first().service)
         assertNull(offline.first().adbDevice)
+        assertEquals(replacement, offline.last().service)
+        assertNotNull(offline.last().adbDevice)
     }
     @Test fun adbRowsUseModelsAndDistinctAddressFallbacks() {
         val rows = deviceListEntries(RemoteUiState(adbDevices = listOf(
